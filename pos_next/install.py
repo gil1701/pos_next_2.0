@@ -1,0 +1,423 @@
+"""
+Installation and Migration hooks for POS Next
+
+This module relies on Frappe's fixture system for:
+- Roles (role.json)
+
+POS role permissions are synchronized explicitly so custom permissions retain
+the standard permission matrix for each affected ERPNext DocType.
+The app-owned print formats are explicitly reloaded during install/migrate.
+This module also handles post-fixture tasks like setting defaults and clearing cache.
+"""
+
+import json
+import logging
+from pathlib import Path
+
+import frappe
+
+from pos_next.permission_sync import sync_permission_matrix
+
+# Configure logger
+logger = logging.getLogger(__name__)
+PRINT_FORMATS = ("pos_next_eod_report", "pos_next_receipt")
+
+
+def after_install():
+	"""Hook that runs after app installation"""
+	try:
+		log_message("POS Next: Running post-install setup", level="info")
+		ensure_customer_dgii_fields()
+		ensure_dgii_registry_sync_defaults()
+
+		# Load the app-owned print formats before assigning them to POS Profiles.
+		sync_print_formats()
+
+		# Setup default print format for POS Profiles
+		setup_default_print_format()
+
+		# Clear cache to ensure changes take effect
+		frappe.clear_cache()
+		if frappe.db.exists("DocType", "POS DGII Registry") and frappe.db.get_single_value(
+			"POS DGII Registry", "automatic_updates"
+		):
+			frappe.db.set_single_value("POS DGII Registry", "download_status", "Queued")
+			frappe.enqueue(
+				"pos_next.dgii_registry_sync.download_and_import_dgii_registry",
+				queue="long",
+				enqueue_after_commit=True,
+			)
+		frappe.db.commit()
+
+		log_message("POS Next: Installation completed successfully", level="success")
+	except Exception as e:
+		frappe.db.rollback()
+		frappe.log_error(title="POS Next Installation Error", message=frappe.get_traceback())
+		log_message(f"POS Next: Installation error - {e!s}", level="error")
+		raise
+
+
+def after_sync():
+	"""Apply POS permissions after Frappe has imported app fixtures."""
+	sync_permission_matrix()
+	frappe.clear_cache()
+
+
+def after_migrate():
+	"""Hook that runs after bench migrate"""
+	try:
+		# Reclaim POS Settings if ERPNext re-imported its Single on top of ours.
+		# Must run in after_migrate (not as a one-shot patch) because ERPNext's
+		# doctype sync runs after pos_next's and would overwrite anything we did
+		# during pre/post-model-sync.
+		reclaim_pos_settings_doctype(quiet=True)
+		sync_permission_matrix()
+		ensure_customer_dgii_fields()
+		ensure_dgii_registry_sync_defaults()
+		sync_print_formats()
+
+		# Setup default print format
+		setup_default_print_format(quiet=True)
+
+		# Clear cache
+		frappe.clear_cache()
+		frappe.enqueue(
+			"pos_next.dgii_registry_sync.schedule_dgii_registry_update",
+			queue="long",
+			enqueue_after_commit=True,
+		)
+		frappe.db.commit()
+
+		log_message("POS Next: Migration completed successfully", level="success")
+	except Exception as e:
+		frappe.db.rollback()
+		frappe.log_error(title="POS Next Migration Error", message=frappe.get_traceback())
+		log_message(f"POS Next: Migration error - {e!s}", level="error")
+		raise
+
+
+def ensure_dgii_registry_sync_defaults():
+	"""Persist the initial automatic-update setting for the Single registry DocType."""
+	if not frappe.db.exists("DocType", "POS DGII Registry"):
+		return
+	stored_fields = set(
+		frappe.db.sql(
+			"SELECT field FROM tabSingles WHERE doctype = %s",
+			("POS DGII Registry",),
+			pluck=True,
+		)
+	)
+	if "automatic_updates" not in stored_fields:
+		frappe.db.set_single_value("POS DGII Registry", "automatic_updates", 1)
+	if "download_status" not in stored_fields:
+		frappe.db.set_single_value("POS DGII Registry", "download_status", "Not started")
+
+
+def ensure_customer_dgii_fields():
+	"""Create optional Customer fields that retain the DGII registry details."""
+	if not frappe.db.exists("DocType", "Customer"):
+		return
+	from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
+
+	create_custom_fields(
+		{
+			"Customer": [
+				{
+					"fieldname": "custom_dgii_trade_name",
+					"fieldtype": "Data",
+					"label": "DGII Trade Name",
+					"insert_after": "tax_id",
+					"read_only": 1,
+					"no_copy": 1,
+				},
+				{
+					"fieldname": "custom_dgii_taxpayer_status",
+					"fieldtype": "Data",
+					"label": "DGII Taxpayer Status",
+					"insert_after": "custom_dgii_trade_name",
+					"read_only": 1,
+					"no_copy": 1,
+				},
+				{
+					"fieldname": "custom_dgii_economic_activity",
+					"fieldtype": "Small Text",
+					"label": "DGII Economic Activity",
+					"insert_after": "custom_dgii_taxpayer_status",
+					"read_only": 1,
+					"no_copy": 1,
+				},
+				{
+					"fieldname": "custom_dgii_tax_regime",
+					"fieldtype": "Data",
+					"label": "DGII Tax Regime",
+					"insert_after": "custom_dgii_economic_activity",
+					"read_only": 1,
+					"no_copy": 1,
+				},
+				{
+					"fieldname": "custom_dgii_business_start_date",
+					"fieldtype": "Data",
+					"label": "DGII Business Start Date",
+					"insert_after": "custom_dgii_tax_regime",
+					"read_only": 1,
+					"no_copy": 1,
+				},
+			],
+		},
+		update=True,
+	)
+
+
+def sync_print_formats():
+	"""Reload and explicitly copy app-owned print HTML into the site records."""
+	print_format_root = Path(__file__).parent / "pos_next" / "print_format"
+	for print_format in PRINT_FORMATS:
+		frappe.reload_doc("pos_next", "print_format", print_format, force=True)
+		format_path = print_format_root / print_format / f"{print_format}.json"
+		format_data = json.loads(format_path.read_text(encoding="utf-8"))
+		html = format_data["html"]
+		if print_format == "pos_next_receipt":
+			receipt_details_path = format_path.with_name("ecf_details.html")
+			receipt_issuer_path = format_path.with_name("ecf_issuer.html")
+			receipt_qr_path = format_path.with_name("ecf_qr.html")
+			receipt_taxes_path = format_path.with_name("tax_breakdown.html")
+			receipt_item_code_path = format_path.with_name("item_code.html")
+			html = _inject_receipt_ecf_details(
+				html,
+				receipt_details_path.read_text(encoding="utf-8"),
+				receipt_qr_path.read_text(encoding="utf-8"),
+				receipt_issuer_path.read_text(encoding="utf-8"),
+				receipt_taxes_path.read_text(encoding="utf-8"),
+				receipt_item_code_path.read_text(encoding="utf-8"),
+			)
+		frappe.db.set_value(
+			"Print Format",
+			format_data["name"],
+			"html",
+			html,
+			update_modified=False,
+		)
+
+
+def _inject_receipt_ecf_details(
+	html,
+	receipt_details,
+	receipt_qr=None,
+	receipt_issuer=None,
+	receipt_taxes=None,
+	receipt_item_code=None,
+):
+	"""Inject conditional e-CF details, tax breakdown, item codes and QR into the receipt."""
+	if receipt_issuer and "<!-- POS Next DGII issuer RNC -->" not in html:
+		company_line = (
+			'<div class="text-center bold" style="font-size: 16px; margin-bottom: 8px;">'
+			"{{ doc.company }}</div>"
+		)
+		company_line_end = html.find(company_line)
+		if company_line_end < 0:
+			raise ValueError("POS Next Receipt is missing its expected company header")
+		company_line_end += len(company_line)
+		html = html[:company_line_end] + "\n" + receipt_issuer.strip() + html[company_line_end:]
+
+	if "<!-- POS Next DGII receipt details -->" not in html:
+		start = html.find("{%- if doc.customer_name -%}")
+		if start < 0:
+			raise ValueError("POS Next Receipt is missing its customer section")
+		end_marker = "{%- endif -%}"
+		end = html.find(end_marker, start)
+		if end < 0 or "<b>Cliente:</b>" not in html[start:end]:
+			raise ValueError("POS Next Receipt customer section has an unexpected structure")
+		end += len(end_marker)
+		html = html[:start] + receipt_details.strip() + html[end:]
+
+	if receipt_qr and "<!-- POS Next DGII receipt QR -->" not in html:
+		footer_end_marker = (
+			'<div style="font-size: 8px; color: #888;">Desarrollado por POS Next</div>\n</div>'
+		)
+		footer_end = html.find(footer_end_marker)
+		if footer_end < 0:
+			raise ValueError("POS Next Receipt is missing its expected footer")
+		footer_end += len(footer_end_marker)
+		html = html[:footer_end] + "\n" + receipt_qr.strip() + html[footer_end:]
+
+	if receipt_taxes and "<!-- POS Next tax breakdown -->" not in html:
+		label = "<span>Impuesto:</span>"
+		label_start = html.find(label)
+		if label_start < 0:
+			raise ValueError("POS Next Receipt is missing its generic tax row")
+		row_start = html.rfind('<div class="row" style="font-size: 11px;">', 0, label_start)
+		row_end = html.find("</div>", label_start)
+		if row_start < 0 or row_end < 0 or "doc.total_taxes_and_charges" not in html[label_start:row_end]:
+			raise ValueError("POS Next Receipt tax row has an unexpected structure")
+		row_end += len("</div>")
+		html = html[:row_start] + receipt_taxes.strip() + html[row_end:]
+
+	if receipt_item_code and "<!-- POS Next item code -->" not in html:
+		item_name_start = html.find('<div class="item-name">{{ item.item_name }}')
+		item_name_end = html.find("</div>", item_name_start)
+		if item_name_start < 0 or item_name_end < 0:
+			raise ValueError("POS Next Receipt is missing its expected item name")
+		item_name_end += len("</div>")
+		html = html[:item_name_end] + "\n" + receipt_item_code.strip() + html[item_name_end:]
+
+	return html
+
+
+def setup_default_print_format(quiet=False):
+	"""
+	Set POS Next Receipt as default print format for POS Profiles if not already set.
+
+	Args:
+		quiet (bool): If True, suppress detailed logs
+	"""
+	try:
+		# Check if the print format exists
+		if not frappe.db.exists("Print Format", "POS Next Receipt"):
+			if not quiet:
+				log_message(
+					"POS Next Receipt print format not found, skipping default setup", level="warning"
+				)
+			return
+
+		# Get all POS Profiles without a print format
+		pos_profiles = frappe.get_all(
+			"POS Profile", filters={"print_format": ["in", ["", None]]}, fields=["name"]
+		)
+
+		if pos_profiles:
+			updated_count = 0
+			for profile in pos_profiles:
+				try:
+					frappe.db.set_value(
+						"POS Profile", profile.name, "print_format", "POS Next Receipt", update_modified=False
+					)
+					if not quiet:
+						log_message(f"Set default print format for: {profile.name}", level="info", indent=1)
+					updated_count += 1
+				except Exception as e:
+					log_message(f"Error updating POS Profile {profile.name}: {e!s}", level="error", indent=1)
+
+			if updated_count > 0 and not quiet:
+				log_message(
+					f"Updated {updated_count} POS Profile(s) with default print format", level="success"
+				)
+
+	except Exception as e:
+		log_message(f"Error setting up default print format: {e!s}", level="error")
+		frappe.log_error(title="Default Print Format Setup Error", message=frappe.get_traceback())
+
+
+def log_message(message, level="info", indent=0):
+	"""
+	Standardized logging function with consistent formatting.
+
+	Args:
+		message (str): The message to log
+		level (str): Log level - info, success, warning, error
+		indent (int): Indentation level (0, 1, 2, etc.)
+	"""
+	indent_str = "  " * indent
+
+	prefixes = {
+		"info": "[INFO]",
+		"success": "[SUCCESS]",
+		"warning": "[WARNING]",
+		"error": "[ERROR]",
+	}
+
+	prefix = prefixes.get(level, "[INFO]")
+	formatted_message = f"{indent_str}{prefix} {message}"
+
+	# Print to console
+	print(formatted_message)
+
+	# Also log to frappe logger
+	if level == "error":
+		logger.error(message)
+	elif level == "warning":
+		logger.warning(message)
+	else:
+		logger.info(message)
+
+
+def reclaim_pos_settings_doctype(quiet=False):
+	"""Reclaim the `POS Settings` DocType from ERPNext.
+
+	ERPNext ships a Single `POS Settings` (module Accounts) with only
+	`invoice_fields` and `pos_search_fields`. POS Next ships its own
+	non-Single `POS Settings` (module POS Next) with per-profile config
+	and a `barcode_rules` child table. Because ERPNext is in our
+	`required_apps` its doctype sync runs after ours during `bench
+	migrate`, so its JSON wins on disk unless we re-install our version
+	after both apps have finished syncing.
+
+	Runs from `after_migrate`. Idempotent: if the live doctype already
+	belongs to POS Next (module == 'POS Next' and not Single), exits
+	without touching anything.
+	"""
+	if not frappe.db.exists("DocType", "POS Settings"):
+		if not quiet:
+			log_message("POS Settings DocType missing, skipping reclaim", level="warning")
+		return
+
+	row = frappe.db.get_value("DocType", "POS Settings", ["module", "issingle"], as_dict=True)
+	if row and row.module == "POS Next" and not row.issingle:
+		if not quiet:
+			log_message("POS Settings already owned by POS Next, nothing to reclaim", level="info")
+		return
+
+	if not quiet:
+		log_message(
+			f"Reclaiming POS Settings DocType (was module={row.module if row else '?'}, "
+			f"issingle={row.issingle if row else '?'})",
+			level="warning",
+		)
+
+	try:
+		# Commit any open transaction first — DROP TABLE is DDL and would
+		# otherwise trigger ImplicitCommitError under Frappe's safety check.
+		frappe.db.commit()
+		frappe.db.sql("DROP TABLE IF EXISTS `tabPOS Settings`")
+		frappe.db.commit()
+		frappe.db.sql("DELETE FROM `tabSingles` WHERE doctype = 'POS Settings'")
+		frappe.db.sql("DELETE FROM `tabDocField` WHERE parent = 'POS Settings'")
+		frappe.db.sql("DELETE FROM `tabDocPerm` WHERE parent = 'POS Settings'")
+		frappe.db.sql("DELETE FROM `tabDocType` WHERE name = 'POS Settings'")
+		frappe.db.commit()
+		log_message("Dropped legacy POS Settings meta + table", level="info", indent=1)
+	except Exception:
+		frappe.log_error(
+			title="POS Settings Reclaim Error",
+			message="Failed to drop legacy POS Settings\n\n" + frappe.get_traceback(),
+		)
+		raise
+
+	try:
+		frappe.reload_doc("pos_next", "doctype", "pos_settings", force=True)
+		frappe.reload_doc("pos_next", "doctype", "pos_barcode_rules", force=True)
+		frappe.reload_doc("pos_next", "doctype", "pos_allowed_locale", force=True)
+		frappe.db.commit()
+	except Exception:
+		frappe.log_error(
+			title="POS Settings Reclaim Error",
+			message="Failed to reload pos_next doctypes\n\n" + frappe.get_traceback(),
+		)
+		raise
+
+	after = frappe.db.get_value("DocType", "POS Settings", ["module", "issingle"], as_dict=True)
+	if not after or after.module != "POS Next" or after.issingle:
+		frappe.log_error(
+			title="POS Settings Reclaim Error",
+			message=(
+				f"Reclaim ran but doctype still wrong: {after}. "
+				"ERPNext may be re-importing POS Settings later in the migration."
+			),
+		)
+		log_message(f"Reclaim verification FAILED — doctype is now {after}", level="error")
+		return
+
+	if not quiet:
+		log_message(
+			f"POS Settings reclaimed (module={after.module}, issingle={after.issingle})",
+			level="success",
+		)

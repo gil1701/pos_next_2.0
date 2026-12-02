@@ -1,0 +1,95 @@
+import ast
+import unittest
+from pathlib import Path
+
+from pos_next.permission_sync import (
+	MANAGED_PERMISSION_PREFIX,
+	build_permission_sync_plan,
+)
+
+
+class TestPermissionSyncPlan(unittest.TestCase):
+	def test_keeps_standard_matrix_and_preserves_site_customizations(self):
+		standard_permissions = [
+			{"role": "Accounts User", "permlevel": 0, "read": 1, "create": 1},
+			{"role": "Accounts Manager", "permlevel": 0, "read": 1, "create": 1},
+			{"role": "Auditor", "permlevel": 0, "read": 1, "create": 0},
+		]
+		custom_permissions = [
+			{"name": "custom_accounts_user", "role": "Accounts User", "permlevel": 0, "read": 1, "create": 0},
+			{"name": "posnext_cashier", "role": "POSNext Cashier", "permlevel": 0, "read": 1},
+		]
+		app_permissions = [
+			{
+				"name": "nexus_manager",
+				"parent": "Journal Entry",
+				"role": "Nexus POS Manager",
+				"permlevel": 0,
+				"read": 1,
+				"create": 0,
+			}
+		]
+
+		upserts, obsolete = build_permission_sync_plan(
+			"Journal Entry", standard_permissions, custom_permissions, app_permissions
+		)
+
+		rows_by_role = {row["role"]: row for row in upserts}
+		self.assertNotIn("Accounts User", rows_by_role)
+		self.assertEqual(rows_by_role["Accounts Manager"]["create"], 1)
+		self.assertEqual(rows_by_role["Auditor"]["create"], 0)
+		self.assertEqual(rows_by_role["Nexus POS Manager"]["create"], 0)
+		self.assertTrue(rows_by_role["Accounts Manager"]["name"].startswith(MANAGED_PERMISSION_PREFIX))
+		self.assertEqual(obsolete, [])
+		self.assertNotIn("custom_accounts_user", obsolete)
+
+	def test_plan_is_idempotent_and_removes_only_stale_managed_rows(self):
+		standard_permissions = [
+			{"role": "Accounts Manager", "permlevel": 0, "read": 1, "create": 1},
+		]
+		first_upserts, _ = build_permission_sync_plan(
+			"Journal Entry", standard_permissions, [], []
+		)
+		second_upserts, second_obsolete = build_permission_sync_plan(
+			"Journal Entry", standard_permissions, first_upserts, []
+		)
+
+		self.assertEqual(first_upserts, second_upserts)
+		self.assertEqual(second_obsolete, [])
+
+		_, obsolete = build_permission_sync_plan(
+			"Journal Entry",
+			[],
+			[{"name": f"{MANAGED_PERMISSION_PREFIX}stale", "role": "Deleted Role", "permlevel": 0}],
+			[],
+		)
+		self.assertEqual(obsolete, [f"{MANAGED_PERMISSION_PREFIX}stale"])
+
+	def test_permission_sync_runs_after_fixture_sync_and_migration(self):
+		app_dir = Path(__file__).parent
+		hooks_tree = ast.parse((app_dir / "hooks.py").read_text(encoding="utf-8"))
+		hook_values = {}
+		for node in hooks_tree.body:
+			if isinstance(node, ast.Assign):
+				for target in node.targets:
+					if isinstance(target, ast.Name) and target.id in {"after_sync", "after_migrate"}:
+						hook_values[target.id] = ast.literal_eval(node.value)
+
+		self.assertEqual(hook_values.get("after_sync"), "pos_next.install.after_sync")
+		self.assertEqual(hook_values.get("after_migrate"), "pos_next.install.after_migrate")
+
+		install_tree = ast.parse((app_dir / "install.py").read_text(encoding="utf-8"))
+		functions = {
+			node.name: node for node in install_tree.body if isinstance(node, ast.FunctionDef)
+		}
+		for hook_name in ("after_sync", "after_migrate"):
+			called_functions = {
+				node.func.id
+				for node in ast.walk(functions[hook_name])
+				if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+			}
+			self.assertIn("sync_permission_matrix", called_functions)
+
+
+if __name__ == "__main__":
+	unittest.main()

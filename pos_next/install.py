@@ -208,6 +208,73 @@ def _inject_receipt_ecf_details(
 	receipt_item_code=None,
 ):
 	"""Inject conditional e-CF details, tax breakdown, item codes and QR into the receipt."""
+	html = html.replace(
+		'<div style="font-size: 8px; color: #888;">Desarrollado por POS Next</div>',
+		"",
+	)
+	credit_note_flag = "_pos_next_credit_note = doc.is_return and (doc.dgii_ecf_type|string) == '34'"
+	if credit_note_flag not in html:
+		html = "{%- set " + credit_note_flag + " -%}\n" + html
+
+	positive_tax_total_condition = (
+		"{%- if doc.total_taxes_and_charges and doc.total_taxes_and_charges > 0 -%}"
+	)
+	receipt_tax_total_condition = (
+		"{%- if doc.total_taxes_and_charges or (doc.taxes|selectattr('tax_amount')|sum(attribute='tax_amount')) -%}"
+	)
+	html = html.replace(positive_tax_total_condition, receipt_tax_total_condition)
+
+	def format_amount(value):
+		return f"({value})|abs if _pos_next_credit_note else ({value})"
+
+	total_tax_expression = (
+		"doc.total_taxes_and_charges or "
+		"(doc.taxes|selectattr('tax_amount')|sum(attribute='tax_amount'))"
+	)
+	subtotal_expression = f"doc.grand_total - ({total_tax_expression})"
+	html = html.replace(
+		"doc.grand_total - doc.total_taxes_and_charges",
+		f"({subtotal_expression})|abs if _pos_next_credit_note else ({subtotal_expression})",
+	)
+	for expression in (
+		"item.qty",
+		"item.price_list_rate or item.rate",
+		"item.qty * (item.price_list_rate or item.rate)",
+		"item.discount_amount or 0",
+		"doc.grand_total",
+		"payment.amount",
+		"doc.paid_amount or 0",
+		"doc.change_amount",
+		"doc.outstanding_amount",
+	):
+		original = f'"{{:,.2f}}".format({expression})'
+		if expression == "item.qty":
+			original = f'"%.0f"|format({expression})'
+			replacement = f'"%.0f"|format({format_amount(expression)})'
+		else:
+			replacement = f'"{{:,.2f}}".format({format_amount(expression)})'
+		html = html.replace(original, replacement)
+	for original in (
+		'-{{ currency_symbol }} {{ "{:,.2f}".format(item.discount_amount or 0) }}',
+		'-{{ currency_symbol }} {{ "{:,.2f}".format(doc.discount_amount|abs) }}',
+	):
+		html = html.replace(
+			original,
+			'{{ "" if _pos_next_credit_note else "-" }}{{ currency_symbol }} {{ "{:,.2f}".format(item.discount_amount or 0) }}'
+			if "item.discount_amount" in original
+			else '{{ "" if _pos_next_credit_note else "-" }}{{ currency_symbol }} {{ "{:,.2f}".format(doc.discount_amount|abs) }}',
+		)
+	html = html.replace(
+		"{%- if doc.change_amount > 0 -%}",
+		"{%- if doc.change_amount and (_pos_next_credit_note and doc.change_amount|abs > 0 "
+		"or not _pos_next_credit_note and doc.change_amount > 0) -%}",
+	)
+	html = html.replace(
+		"{%- if doc.outstanding_amount and doc.outstanding_amount > 0 -%}",
+		"{%- if doc.outstanding_amount and (_pos_next_credit_note and doc.outstanding_amount|abs > 0 "
+		"or not _pos_next_credit_note and doc.outstanding_amount > 0) -%}",
+	)
+
 	if receipt_issuer and "<!-- POS Next DGII issuer RNC -->" not in html:
 		company_line = (
 			'<div class="text-center bold" style="font-size: 16px; margin-bottom: 8px;">'
@@ -231,13 +298,16 @@ def _inject_receipt_ecf_details(
 		html = html[:start] + receipt_details.strip() + html[end:]
 
 	if receipt_qr and "<!-- POS Next DGII receipt QR -->" not in html:
-		footer_end_marker = (
-			'<div style="font-size: 8px; color: #888;">Desarrollado por POS Next</div>\n</div>'
+		thank_you_marker = (
+			'<div style="margin-bottom: 4px; font-size: 11px;">¡Gracias por su preferencia!</div>'
 		)
-		footer_end = html.find(footer_end_marker)
+		thank_you_end = html.find(thank_you_marker)
+		footer_end = -1
+		if thank_you_end >= 0:
+			footer_end = html.find("</div>", thank_you_end + len(thank_you_marker))
 		if footer_end < 0:
-			raise ValueError("POS Next Receipt is missing its expected footer")
-		footer_end += len(footer_end_marker)
+			raise ValueError("POS Next Receipt is missing its expected thank-you footer")
+		footer_end += len("</div>")
 		html = html[:footer_end] + "\n" + receipt_qr.strip() + html[footer_end:]
 
 	if receipt_taxes and "<!-- POS Next tax breakdown -->" not in html:

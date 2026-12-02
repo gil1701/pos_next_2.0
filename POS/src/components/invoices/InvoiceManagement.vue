@@ -775,6 +775,85 @@
 								</div>
 							</div>
 
+							<!-- Electronic Credit Notes Tab -->
+							<div v-if="activeTab === 'credit_notes'" class="flex flex-col gap-4">
+								<div class="flex flex-col gap-2 sm:flex-row">
+									<input
+										v-model="creditNotesSearch"
+										:placeholder="__('Search e-NCF, invoice or customer')"
+										class="w-full flex-1 rounded-lg border border-gray-300 px-3 py-2 text-sm"
+										@keyup.enter="loadCreditNotes(true)"
+									/>
+									<Button variant="subtle" :loading="creditNotesLoading" @click="loadCreditNotes(true)">
+										{{ __("Search") }}
+									</Button>
+									<Button variant="subtle" :loading="creditNotesLoading" @click="loadCreditNotes()">
+										{{ __("Refresh") }}
+									</Button>
+								</div>
+
+				<div v-if="creditNotesLoading" class="py-12 text-center text-sm text-gray-500">
+									{{ __("Loading electronic credit notes...") }}
+								</div>
+								<div v-else-if="creditNotes.length === 0" class="py-12 text-center">
+									<p class="font-medium text-gray-600">{{ __("No electronic credit notes found") }}</p>
+									<p class="mt-1 text-sm text-gray-500">
+										{{ __("Submitted e-CF 34 notes for this POS Profile will appear here") }}
+									</p>
+								</div>
+								<div v-else class="overflow-x-auto rounded-lg border border-gray-200 bg-white">
+									<table class="min-w-full divide-y divide-gray-200 text-sm">
+										<thead class="bg-gray-50 text-start text-xs uppercase text-gray-500">
+											<tr>
+												<th class="px-3 py-3">{{ __("Electronic credit note") }}</th>
+												<th class="px-3 py-3">{{ __("DGII Status") }}</th>
+												<th class="px-3 py-3">{{ __("Date") }}</th>
+												<th class="px-3 py-3">{{ __("Customer") }}</th>
+												<th class="px-3 py-3">{{ __("Modified invoice / e-NCF") }}</th>
+												<th class="px-3 py-3 text-end">{{ __("Total") }}</th>
+												<th class="px-3 py-3">{{ __("Track ID") }}</th>
+												<th class="px-3 py-3 text-end">{{ __("Actions") }}</th>
+											</tr>
+										</thead>
+										<tbody class="divide-y divide-gray-100">
+											<tr v-for="note in creditNotes" :key="note.ecf_document">
+												<td class="px-3 py-3">
+													<div class="font-semibold text-gray-900">{{ note.encf }}</div>
+													<div class="text-xs text-gray-500">{{ note.sales_invoice }}</div>
+												</td>
+												<td class="px-3 py-3">
+													<span :class="['rounded-full px-2 py-1 text-xs font-medium', getCreditNoteStatusClass(note.dgii_status)]">
+														{{ __(note.dgii_status || "Pending") }}
+													</span>
+												</td>
+												<td class="whitespace-nowrap px-3 py-3">{{ formatDate(note.issue_date || note.posting_date) }}</td>
+											<td class="px-3 py-3">{{ note.customer_name || note.customer }}</td>
+											<td class="px-3 py-3">
+												<div>{{ note.return_against }}</div>
+												<div class="text-xs text-gray-500">{{ note.modified_ecf_encf || __("e-CF reference unavailable") }}</div>
+												<div v-if="note.modification_code || note.modification_reason" class="mt-1 text-xs text-gray-500">
+													{{ note.modification_code }} {{ note.modification_reason }}
+												</div>
+											</td>
+												<td class="whitespace-nowrap px-3 py-3 text-end font-semibold">{{ formatCurrency(Math.abs(note.grand_total || 0)) }}</td>
+												<td class="px-3 py-3 text-xs">{{ note.track_id || "—" }}</td>
+												<td class="whitespace-nowrap px-3 py-3 text-end">
+													<button class="me-2 text-blue-600 hover:text-blue-800" :title="__('View Details')" @click="$emit('view-invoice', { name: note.sales_invoice })">{{ __("View") }}</button>
+													<button class="text-green-600 hover:text-green-800" :title="__('Print')" @click="$emit('print-invoice', { name: note.sales_invoice })">{{ __("Print") }}</button>
+												</td>
+											</tr>
+										</tbody>
+									</table>
+								</div>
+				<div v-if="creditNotesTotal > 0" class="flex items-center justify-between text-sm text-gray-600">
+					<span>{{ __("Showing {0}–{1} of {2}", [creditNotesStart + 1, Math.min(creditNotesStart + creditNotes.length, creditNotesTotal), creditNotesTotal]) }}</span>
+									<div class="flex gap-2">
+										<Button variant="subtle" :disabled="creditNotesStart === 0 || creditNotesLoading" @click="loadCreditNotes(false, Math.max(0, creditNotesStart - creditNotesPageSize))">{{ __("Previous") }}</Button>
+										<Button variant="subtle" :disabled="creditNotesStart + creditNotesPageSize >= creditNotesTotal || creditNotesLoading" @click="loadCreditNotes(false, creditNotesStart + creditNotesPageSize)">{{ __("Next") }}</Button>
+									</div>
+								</div>
+							</div>
+
 							<!-- Return Invoices Tab -->
 							<div v-if="activeTab === 'returns'">
 								<!-- Empty State -->
@@ -977,6 +1056,12 @@ const emit = defineEmits([
 const show = ref(props.modelValue);
 const loading = ref(false);
 const activeTab = ref("partial");
+const creditNotes = ref([]);
+const creditNotesLoading = ref(false);
+const creditNotesSearch = ref("");
+const creditNotesTotal = ref(0);
+const creditNotesStart = ref(0);
+const creditNotesPageSize = 20;
 
 // Initialize filter store and composable
 const filterStore = useInvoiceFiltersStore();
@@ -1077,6 +1162,14 @@ const tabs = computed(() => [
 		activeClass: "text-red-600",
 		badge: () => returnInvoices.value.length,
 	},
+	{
+		id: "credit_notes",
+		label: __("e-CF Credit Notes"),
+		icon: "M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z",
+		color: "cyan",
+		activeClass: "text-cyan-700",
+		badge: () => creditNotesTotal.value,
+	},
 ]);
 
 const currentTabLabel = computed(() => {
@@ -1094,6 +1187,8 @@ function getTabActiveClass(tabId) {
 			return "text-purple-600 border-purple-500";
 		case "returns":
 			return "text-red-600 border-red-500";
+		case "credit_notes":
+			return "text-cyan-700 border-cyan-600";
 		default:
 			return "text-gray-600 border-gray-500";
 	}
@@ -1110,6 +1205,8 @@ function getBadgeActiveClass(tabId) {
 			return "bg-purple-100 text-purple-700";
 		case "returns":
 			return "bg-red-100 text-red-700";
+		case "credit_notes":
+			return "bg-cyan-100 text-cyan-800";
 		default:
 			return "bg-gray-100 text-gray-700";
 	}
@@ -1125,6 +1222,8 @@ function getBadgeInactiveClass(tabId) {
 			return "bg-gray-200 text-gray-600";
 		case "returns":
 			return "bg-gray-200 text-gray-600";
+		case "credit_notes":
+			return "bg-gray-200 text-gray-600";
 		default:
 			return "bg-gray-200 text-gray-600";
 	}
@@ -1138,6 +1237,7 @@ watch(
 		if (val) {
 			loadUnpaidInvoices();
 			loadUnpaidSummary();
+			if (activeTab.value === "credit_notes") loadCreditNotes(true);
 			// Also request history refresh if we don't have data
 			if (props.historyInvoices.length === 0) {
 				emit("refresh-history");
@@ -1156,6 +1256,8 @@ watch(activeTab, (newTab) => {
 	// This ensures up-to-date outstanding amounts and invoice data
 	if (newTab === "history" || newTab === "returns") {
 		emit("refresh-history");
+	} else if (newTab === "credit_notes") {
+		loadCreditNotes(true);
 	} else if (newTab === "partial") {
 		// Refresh unpaid invoices when switching to partial tab
 		loadUnpaidInvoices();
@@ -1180,7 +1282,38 @@ async function refreshCurrentTab() {
 	} else if (activeTab.value === "returns") {
 		// Returns would also need a refresh
 		emit("refresh-history");
+	} else if (activeTab.value === "credit_notes") {
+		await loadCreditNotes();
 	}
+}
+
+async function loadCreditNotes(reset = false, start = creditNotesStart.value) {
+	if (!props.posProfile || isOffline()) return;
+	if (reset) start = 0;
+	creditNotesLoading.value = true;
+	try {
+		const result = await call("pos_next.api.credit_notes.get_pos_credit_notes", {
+			pos_profile: props.posProfile,
+			search: creditNotesSearch.value.trim() || undefined,
+			limit: creditNotesPageSize,
+			start,
+		});
+		creditNotes.value = result?.credit_notes || [];
+		creditNotesTotal.value = result?.total_count || 0;
+		creditNotesStart.value = result?.start || 0;
+	} catch (error) {
+		log.error("Error loading electronic credit notes:", error);
+		showError(error.message || __("Failed to load electronic credit notes"));
+	} finally {
+		creditNotesLoading.value = false;
+	}
+}
+
+function getCreditNoteStatusClass(status) {
+	if (["Aceptado", "Aceptado condicional"].includes(status)) return "bg-green-100 text-green-800";
+	if (status === "Rechazado") return "bg-red-100 text-red-800";
+	if (["No enviado", "Enviado", "En proceso"].includes(status)) return "bg-amber-100 text-amber-800";
+	return "bg-gray-100 text-gray-700";
 }
 
 async function loadUnpaidInvoices() {

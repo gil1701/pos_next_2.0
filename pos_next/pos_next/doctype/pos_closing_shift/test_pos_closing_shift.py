@@ -18,6 +18,8 @@ from frappe.utils import flt
 from pos_next.api import expenses
 from pos_next.pos_next.doctype.pos_closing_shift.pos_closing_shift import (
 	_process_invoice,
+	_process_payment_entry,
+	_get_unconfirmed_payment_modes,
 	make_closing_shift_from_opening,
 )
 
@@ -72,6 +74,38 @@ def _empty_summary():
 
 
 class TestPOSClosingShift(unittest.TestCase):
+	def test_payment_entry_receipts_are_included_in_collected_and_reconciliation(self):
+		summary = _empty_summary()
+		payments = []
+		payment_entry = frappe._dict(
+			{
+				"paid_amount": 75,
+				"base_paid_amount": 75,
+				"mode_of_payment": "Cash",
+			}
+		)
+
+		amount = _process_payment_entry(payment_entry, payments, summary)
+
+		self.assertEqual(amount, 75)
+		self.assertEqual(summary["collected_total"], 75)
+		self.assertEqual(payments[0].expected_amount, 75)
+
+	def test_counted_amount_requires_explicit_entry_but_accepts_zero(self):
+		self.assertEqual(
+			_get_unconfirmed_payment_modes(
+				[
+					{"mode_of_payment": "Cash", "closing_amount": 0, "_touched": False},
+					{"mode_of_payment": "Card", "closing_amount": "", "_touched": True},
+				]
+			),
+			["Cash", "Card"],
+		)
+		self.assertEqual(
+			_get_unconfirmed_payment_modes([{"mode_of_payment": "Cash", "closing_amount": 0, "_touched": True}]),
+			[],
+		)
+
 	def test_collected_and_invoiced_are_tracked_separately(self):
 		"""Credit sales must not inflate collected, and must not shrink invoiced."""
 		summary = _empty_summary()
@@ -156,8 +190,8 @@ class TestPOSClosingShift(unittest.TestCase):
 		self.assertEqual(summary["collected_total"], 50)
 		self.assertEqual(summary["outstanding_total"], 50)
 
-	def test_credit_return_is_unaffected(self):
-		"""Credit returns with no payment rows still contribute nothing and skip early."""
+	def test_credit_return_updates_invoice_totals_without_changing_cash(self):
+		"""Credit returns affect invoiced totals and taxes, but not drawer cash."""
 		summary = _empty_summary()
 		payments, taxes = [], []
 
@@ -165,6 +199,12 @@ class TestPOSClosingShift(unittest.TestCase):
 			"INV-RET",
 			grand_total=-100,
 			paid_amount=0,
+			net_total=-90,
+			taxes=[
+				frappe._dict(
+					{"account_head": "VAT - T", "rate": 10, "tax_amount": -10, "base_tax_amount": -10}
+				)
+			],
 			is_return=1,
 			payments=[],
 		)
@@ -172,13 +212,17 @@ class TestPOSClosingShift(unittest.TestCase):
 
 		txn = _process_invoice(credit_return, "sales_invoice", "USD", "Cash", payments, taxes, summary)
 
-		self.assertEqual(txn["grand_total"], 0)
+		self.assertEqual(txn["grand_total"], -100)
 		self.assertEqual(txn["collected_amount"], 0)
 		self.assertEqual(txn["outstanding_amount"], 0)
-		self.assertEqual(summary["grand_total"], 0)
+		self.assertEqual(txn["transaction_amount"], -100)
+		self.assertEqual(summary["grand_total"], -100)
+		self.assertEqual(summary["net_total"], -90)
 		self.assertEqual(summary["collected_total"], 0)
 		self.assertEqual(summary["outstanding_total"], 0)
-		self.assertEqual(summary["returns_total"], 0)
+		self.assertEqual(summary["returns_total"], 100)
+		self.assertEqual(summary["returns_count"], 1)
+		self.assertEqual(taxes[0].amount, -10)
 
 	def test_refund_return_reduces_collected(self):
 		"""A refunded return takes money out of the drawer and out of collected."""
@@ -276,6 +320,7 @@ class TestPOSClosingShift(unittest.TestCase):
 
 		vat = next(t for t in taxes if t.account_head == "VAT - T")
 		self.assertEqual(vat.amount, -10)
+		self.assertEqual(summary["collected_total"], -110)
 
 	def test_written_off_invoice_keeps_full_net_and_tax(self):
 		"""A write-off leaves a residual balance but must not distort net_total or tax.

@@ -67,15 +67,30 @@ class TestReceiptEcfDetails(unittest.TestCase):
 		self.assertIn("<!-- POS Next DGII receipt QR -->", html)
 		self.assertIn("<!-- POS Next tax breakdown -->", html)
 		self.assertIn("Total impuestos:", html)
+		self.assertNotIn("Desarrollado por POS Next", self.source_html)
+		self.assertIn(
+			"doc.total_taxes_and_charges or (doc.taxes|selectattr('tax_amount')|sum(attribute='tax_amount'))",
+			html,
+		)
+		self.assertIn("_pos_next_credit_note = doc.is_return and (doc.dgii_ecf_type|string) == '34'", html)
+		self.assertIn('format((doc.grand_total)|abs if _pos_next_credit_note else (doc.grand_total))', html)
+		self.assertIn('format((item.qty)|abs if _pos_next_credit_note else (item.qty))', html)
+		self.assertIn('format((payment.amount)|abs if _pos_next_credit_note else (payment.amount))', html)
+		self.environment.from_string(html)
+		self.assertNotIn("doc.total_taxes_and_charges > 0", html)
 		self.assertNotIn("<span>Impuesto:</span>", html)
 		self.assertEqual(html.count("Subtotal:"), 1)
 		self.assertIn("Factura de Crédito Fiscal Electrónica", html)
 		self.assertEqual(html.count("<!-- POS Next DGII receipt details -->"), 1)
 		self.assertEqual(html.count("<!-- POS Next DGII receipt QR -->"), 1)
 		self.assertEqual(html.count("<!-- POS Next item code -->"), 1)
+		self.assertNotIn("Desarrollado por POS Next", html)
 		self.assertLess(html.index("<!-- POS Next item code -->"), html.index('<div class="row item-details">'))
 		self.assertLess(html.index("<!-- POS Next DGII issuer RNC -->"), html.index("<!-- POS Next DGII receipt details -->"))
-		self.assertGreater(html.index("<!-- POS Next DGII receipt QR -->"), html.index("Desarrollado por POS Next"))
+		self.assertGreater(
+			html.index("<!-- POS Next DGII receipt QR -->"),
+			html.index("¡Gracias por su preferencia!"),
+		)
 		self.assertEqual(
 			_inject_receipt_ecf_details(
 				html,
@@ -121,6 +136,41 @@ class TestReceiptEcfDetails(unittest.TestCase):
 		self.assertIn("Total impuestos:", rendered)
 		self.assertIn("$ 36.50", rendered)
 		self.assertNotIn("Subtotal:", rendered)
+
+	def test_credit_note_prints_positive_itbis_and_other_taxes_when_aggregate_is_zero(self):
+		template = self.environment.from_string(self.taxes_template)
+		rendered = template.render(
+			doc=SimpleNamespace(
+				is_return=1,
+				dgii_ecf_type="34",
+				grand_total=-1593,
+				total_taxes_and_charges=0,
+				taxes=[
+					{
+						"description": "ITBIS",
+						"account_head": "ITBIS - C",
+						"rate": 18,
+						"charge_type": "On Net Total",
+						"tax_amount": -243,
+					},
+					{
+						"description": "Selectivo al consumo",
+						"account_head": "ISC - C",
+						"rate": 10,
+						"charge_type": "On Net Total",
+						"tax_amount": -50,
+					},
+				],
+			),
+			currency_symbol="$",
+		)
+
+		self.assertIn("ITBIS (18%):", rendered)
+		self.assertIn("$ 243.00", rendered)
+		self.assertIn("Selectivo al consumo (10%):", rendered)
+		self.assertIn("$ 50.00", rendered)
+		self.assertIn("Total impuestos:", rendered)
+		self.assertIn("$ 293.00", rendered)
 
 	def test_item_code_is_small_left_aligned_and_escaped_below_the_item_name(self):
 		template = self.environment.from_string(self.item_code_template)

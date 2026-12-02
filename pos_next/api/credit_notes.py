@@ -1,18 +1,57 @@
 """POS integration for DGII electronic credit notes (e-CF type 34)."""
 
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+
 import frappe
 from frappe import _
-from frappe.utils import cint, cstr, flt, getdate, today
+from frappe.utils import cint, cstr, flt
 
 from pos_next.api.dgii import _available_sequences, _has_doctype
 from pos_next.dgii_registry import normalize_tax_id
 
 
 CREDIT_NOTE_ECF_TYPE = "34"
-SUPPORTED_SOURCE_ECF_TYPES = {"31", "32", "33", "44", "45", "46"}
+SUPPORTED_SOURCE_ECF_TYPES = {"31", "32", "44", "45"}
 ACCEPTED_DGII_STATUSES = {"Aceptado", "Aceptado condicional"}
 MODIFICATION_CODE_AMOUNT = "3 - Corrige los montos del NCF modificado"
+MODIFICATION_CODE_FULL_ANNULMENT = "1 - Anula el NCF modificado (anulación total)"
 DEFAULT_MODIFICATION_REASON = "Devolución de productos POS"
+
+
+def _is_empty_reference_quantity(value):
+	if value in (None, ""):
+		return True
+	try:
+		return Decimal(str(value).strip()) == 0
+	except (InvalidOperation, TypeError, ValueError):
+		return False
+
+
+def _set_credit_note_invoice_fields(doc, original_ecf):
+	"""Set DGII note fields before Sales Invoice validation and normalize empty optional data."""
+	return_total = abs(Decimal(str(doc.get("grand_total") or 0))).quantize(
+		Decimal("0.01"), rounding=ROUND_HALF_UP
+	)
+	original_total = abs(Decimal(str(original_ecf.get("grand_total") or 0))).quantize(
+		Decimal("0.01"), rounding=ROUND_HALF_UP
+	)
+	doc.dgii_modification_code = (
+		MODIFICATION_CODE_FULL_ANNULMENT
+		if abs(return_total - original_total) <= Decimal("0.01")
+		else MODIFICATION_CODE_AMOUNT
+	)
+	reason = (
+		doc.get("remarks")
+		or doc.get("dgii_modification_reason")
+		or DEFAULT_MODIFICATION_REASON
+	)
+	doc.dgii_modification_reason = cstr(reason).strip()[:90]
+
+	for item in doc.get("items") or []:
+		if not cstr(item.get("dgii_reference_unit") or "").strip() and _is_empty_reference_quantity(
+			item.get("dgii_reference_quantity")
+		):
+			item.dgii_reference_quantity = None
 
 
 def _ecf_app_available():
@@ -50,10 +89,15 @@ def prepare_sales_invoice_credit_note(doc, method=None):
 	"""Mark returns against an e-CF invoice as electronic credit notes."""
 	if doc.doctype != "Sales Invoice" or not doc.get("is_return") or not doc.get("return_against"):
 		return
-	if not _ecf_app_available():
-		return
 
 	original = frappe.get_cached_doc("Sales Invoice", doc.return_against)
+	if original.docstatus != 1:
+		frappe.throw(_("The original invoice must be submitted before creating its electronic credit note."))
+	if not _ecf_app_available():
+		if doc.get("dgii_ecf_type") or original.get("dgii_ecf_type"):
+			frappe.throw(_("Install and migrate dgii_encf before issuing an electronic credit note."))
+		return
+
 	original_ecf = _get_invoice_ecf_document(original.name)
 	if not original_ecf:
 		if original.get("dgii_ecf_type"):
@@ -66,26 +110,29 @@ def prepare_sales_invoice_credit_note(doc, method=None):
 		frappe.throw(_("The original e-CF type cannot be modified by a POS credit note."))
 
 	doc.dgii_ecf_type = CREDIT_NOTE_ECF_TYPE
+	_set_credit_note_invoice_fields(doc, original_ecf)
 
 
 def validate_sales_invoice_credit_note(doc, method=None):
 	"""Validate the original accepted e-CF, buyer, and type-34 sequence before posting."""
-	if (
-		doc.doctype != "Sales Invoice"
-		or not doc.get("is_return")
-		or not doc.get("return_against")
-		or str(doc.get("dgii_ecf_type") or "") != CREDIT_NOTE_ECF_TYPE
-	):
+	if doc.doctype != "Sales Invoice" or not doc.get("is_return") or not doc.get("return_against"):
+		return
+	if str(doc.get("dgii_ecf_type") or "") != CREDIT_NOTE_ECF_TYPE:
+		prepare_sales_invoice_credit_note(doc)
+	if str(doc.get("dgii_ecf_type") or "") != CREDIT_NOTE_ECF_TYPE:
 		return
 	if not _ecf_app_available():
 		frappe.throw(_("Install and migrate dgii_encf before issuing an electronic credit note."))
 
 	original = frappe.get_cached_doc("Sales Invoice", doc.return_against)
+	if original.docstatus != 1:
+		frappe.throw(_("The original invoice must be submitted before creating its electronic credit note."))
 	original_ecf = _get_invoice_ecf_document(original.name)
 	if not original_ecf:
 		frappe.throw(_("The original invoice has no associated electronic fiscal receipt."))
 	if str(original_ecf.ecf_type) not in SUPPORTED_SOURCE_ECF_TYPES:
 		frappe.throw(_("The original e-CF type cannot be modified by a POS credit note."))
+	_set_credit_note_invoice_fields(doc, original_ecf)
 	if original_ecf.dgii_status not in ACCEPTED_DGII_STATUSES:
 		frappe.throw(
 			_("The original e-CF must be accepted by DGII before a credit note can be issued.")
@@ -125,7 +172,18 @@ def prepare_ecf_credit_note_document(doc, method=None):
 	doc.modified_ecf_encf = original_ecf.encf
 	doc.modified_ecf_issue_date = original_ecf.issue_date
 	doc.modified_ecf_total = abs(flt(original_ecf.grand_total))
-	doc.modification_code = doc.get("modification_code") or MODIFICATION_CODE_AMOUNT
+	return_total = abs(Decimal(str(return_invoice.get("grand_total") or 0))).quantize(
+		Decimal("0.01"), rounding=ROUND_HALF_UP
+	)
+	original_total = abs(Decimal(str(original_ecf.grand_total or 0))).quantize(
+		Decimal("0.01"), rounding=ROUND_HALF_UP
+	)
+	default_modification_code = (
+		MODIFICATION_CODE_FULL_ANNULMENT
+		if abs(return_total - original_total) <= Decimal("0.01")
+		else MODIFICATION_CODE_AMOUNT
+	)
+	doc.modification_code = default_modification_code
 	reason = cstr(return_invoice.get("remarks") or "").strip() or DEFAULT_MODIFICATION_REASON
 	doc.modification_reason = reason[:90]
 
@@ -147,9 +205,14 @@ def generate_credit_note_xml(doc, method=None):
 	if frappe.db.get_value("ECF Document", ecf_document.name, "generated_xml"):
 		return ecf_document.name
 
-	from dgii_encf.dgii_encf.doctype.ecf_document.ecf_document import generate_ecf_xml_for_document
+	from dgii_encf.dgii_encf.doctype.ecf_document import ecf_document as ecf_document_api
 
-	generate_ecf_xml_for_document(ecf_document.name)
+	generator = getattr(ecf_document_api, "generate_ecf_xml_for_document", None) or getattr(
+		ecf_document_api, "generate_ecf_xml", None
+	)
+	if not generator:
+		frappe.throw(_("The installed dgii_encf version does not expose an e-CF XML generator."))
+	generator(ecf_document.name)
 	if not frappe.db.get_value("ECF Document", ecf_document.name, "generated_xml"):
 		frappe.throw(_("The e-CF 34 XML was not generated for return invoice {0}.").format(doc.name))
 	return ecf_document.name
@@ -183,6 +246,7 @@ def get_credit_note_print_data(invoice_name):
 	if not modified_encf and note.modified_ecf_document:
 		modified_encf = frappe.db.get_value("ECF Document", note.modified_ecf_document, "encf")
 	return {
+		"dgii_encf": note.encf,
 		"dgii_modified_invoice": frappe.db.get_value("Sales Invoice", invoice_name, "return_against"),
 		"dgii_modified_ecf_encf": modified_encf,
 		"dgii_modification_code": note.modification_code,

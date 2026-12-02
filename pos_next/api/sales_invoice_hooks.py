@@ -11,6 +11,7 @@ from frappe import _
 from frappe.utils import cint
 
 from pos_next.ecf_tax import apply_ecf44_tax_exemption_after_validation
+from pos_next.return_tax import apply_late_return_itbis_exclusion
 
 
 def validate(doc, method=None):
@@ -26,6 +27,7 @@ def validate(doc, method=None):
 	"""
 	apply_tax_inclusive(doc)
 	apply_ecf44_tax_exemption_after_validation(doc)
+	apply_late_return_itbis_exclusion(doc)
 	auto_assign_loyalty_program_on_invoice(doc)
 	sync_return_loyalty_program(doc)
 

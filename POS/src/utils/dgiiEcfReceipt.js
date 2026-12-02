@@ -1,6 +1,7 @@
 const ECF_TYPE_LABELS = {
 	31: "Factura de Crédito Fiscal Electrónica",
 	32: "Factura de Consumo Electrónica",
+	34: "Nota de Crédito Electrónica",
 	44: "Comprobante Electrónico para Regímenes Especiales",
 	45: "Comprobante Electrónico Gubernamental",
 };
@@ -36,6 +37,19 @@ export function buildDgiiReceiptSection(invoiceData, translate = (label) => labe
 		rows.push(
 			`<div><span>Vencimiento de secuencia:</span><span>${escapeHtml(invoiceData.sequence_expiry_date)}</span></div>`
 		);
+	}
+	if (ecfType === "34") {
+		const modifiedInvoice = invoiceData.dgii_modified_invoice || invoiceData.return_against;
+		if (modifiedInvoice) {
+			rows.push(
+				`<div><span>${translate("Modified invoice:")}</span><span>${escapeHtml(modifiedInvoice)}</span></div>`
+			);
+		}
+		if (invoiceData.dgii_modified_ecf_encf) {
+			rows.push(
+				`<div><span>${translate("Modified e-NCF:")}</span><span>${escapeHtml(invoiceData.dgii_modified_ecf_encf)}</span></div>`
+			);
+		}
 	}
 
 	if (ecfType !== "32") {

@@ -2691,6 +2691,12 @@ async function handleLoadDraft(draft) {
 function handleReturnCreated(returnInvoice) {
 	// Success message is already shown by ReturnInvoiceDialog
 	log.debug("Return invoice created:", returnInvoice.name);
+	if (
+		returnInvoice?.ecf_credit_note?.encf &&
+		(shiftStore.autoPrintEnabled || posSettingsStore.silentPrint)
+	) {
+		handlePrintInvoice({ name: returnInvoice.name });
+	}
 }
 
 function handleExpenseCreated(expense) {

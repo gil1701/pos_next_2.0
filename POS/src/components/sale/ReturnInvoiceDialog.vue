@@ -465,6 +465,16 @@
 					</div>
 
 					<div class="flex flex-col gap-2 max-h-96 overflow-y-auto pe-2">
+						<p
+							v-if="originalInvoice && !originalInvoice.itbis_refund_allowed"
+							class="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800"
+						>
+							{{
+								__(
+									"More than 30 days have passed; this return excludes ITBIS."
+								)
+							}}
+						</p>
 						<div
 							v-for="(item, index) in filteredReturnItems"
 							:key="index"
@@ -553,7 +563,10 @@
 									<p class="text-sm font-bold text-gray-900">
 										{{
 											formatCurrency(
-												(item.rate_with_tax || item.rate) * item.return_qty
+												getRefundUnitAmount(
+													item,
+													originalInvoice?.itbis_refund_allowed !== false
+												) * item.return_qty
 											)
 										}}
 									</p>
@@ -676,8 +689,10 @@
 										<p class="text-base font-bold text-gray-900">
 											{{
 												formatCurrency(
-													(item.rate_with_tax || item.rate) *
-														item.return_qty
+													getRefundUnitAmount(
+														item,
+														originalInvoice?.itbis_refund_allowed !== false
+													) * item.return_qty
 												)
 											}}
 										</p>
@@ -1194,6 +1209,7 @@ import { isAuthorizationError } from "@/utils/authorizationError";
 import { useOfflineStatus } from "@/composables/useOfflineStatus";
 import { useToast } from "@/composables/useToast";
 import { getPaymentIcon } from "@/utils/payment";
+import { getRefundUnitAmount } from "@/utils/returnTax";
 import {
 	DEFAULT_CURRENCY,
 	DEFAULT_LOCALE,
@@ -1387,6 +1403,7 @@ const fetchInvoiceResource = createResource({
 				customer_name: origInvoice.customer_name || data.customer_name,
 				company: data.company,
 				posting_date: origInvoice.posting_date,
+				itbis_refund_allowed: origInvoice.itbis_refund_allowed !== false,
 				grand_total: origInvoice.grand_total,
 				paid_amount: origInvoice.paid_amount,
 				outstanding_amount: origInvoice.outstanding_amount,
@@ -1500,7 +1517,7 @@ const createReturnResource = createResource({
 						mode_of_payment: payment.mode_of_payment,
 						amount: -Math.abs(payment.amount),
 				  })),
-			remarks: returnReason.value || __("Return against {0}", [originalInvoice.value?.name]),
+			remarks: returnReason.value.trim() || "Devolución de productos POS",
 			authorization_token: authorizationToken.value,
 		};
 
@@ -1528,7 +1545,16 @@ const createReturnResource = createResource({
 
 		// Close return modal and go back to invoice list
 		closeReturnModal();
-		showSuccess(__("Return invoice {0} created successfully", [data.name]));
+		if (data.ecf_credit_note?.encf) {
+			showSuccess(
+				__("Return invoice {0} created; electronic credit note {1} generated", [
+					data.name,
+					data.ecf_credit_note.encf,
+				])
+			);
+		} else {
+			showSuccess(__("Return invoice {0} created successfully", [data.name]));
+		}
 	},
 	onError(error) {
 		isSubmitting.value = false;
@@ -1622,7 +1648,14 @@ const returnTotal = computed(() =>
 	roundCurrency(
 		selectedItems.value.reduce(
 			(sum, item) =>
-				sum + roundCurrency(item.return_qty * (item.rate_with_tax || item.rate)),
+				sum +
+				roundCurrency(
+					item.return_qty *
+						getRefundUnitAmount(
+							item,
+							originalInvoice.value?.itbis_refund_allowed !== false
+						)
+				),
 			0
 		)
 	)

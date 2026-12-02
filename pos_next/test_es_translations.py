@@ -117,7 +117,6 @@ PRINT_FORMAT_LABELS = {
 		"Change:": "Cambio:",
 		"BALANCE DUE:": "SALDO PENDIENTE:",
 		"Thank you for your business!": "¡Gracias por su preferencia!",
-		"Powered by POS Next": "Desarrollado por POS Next",
 	},
 }
 

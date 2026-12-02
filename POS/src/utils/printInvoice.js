@@ -189,6 +189,7 @@ const RECEIPT_STYLES = `
  */
 export function buildReceiptHTML(invoiceData) {
 	const t = translatePrintLabel;
+	const positiveCreditNote = invoiceData.is_return && String(invoiceData.dgii_ecf_type) === "34";
 	const items = invoiceData.items || [];
 	const paidAmount = derivePaidAmount(invoiceData);
 	const salesPersonNames = getSalesPersonNames(invoiceData);
@@ -198,9 +199,10 @@ export function buildReceiptHTML(invoiceData) {
 	const taxBreakdown = buildReceiptTaxBreakdown(invoiceData, t, formatCurrency);
 	const itemsHtml = items
 		.map((item) => {
+			const discountAmount = Number.parseFloat(item.discount_amount) || 0;
 			const hasDiscount =
 				(item.discount_percentage && Number.parseFloat(item.discount_percentage) > 0) ||
-				(item.discount_amount && Number.parseFloat(item.discount_amount) > 0);
+				(positiveCreditNote ? Math.abs(discountAmount) > 0 : discountAmount > 0);
 			const isFree = item.is_free_item;
 			// PN-130: name the Friends & Family discount on the receipt.
 			const isFnf =
@@ -208,6 +210,7 @@ export function buildReceiptHTML(invoiceData) {
 				item.posnext_discount_source === "friends_and_family";
 			const discountLabel = isFnf ? t("Friends & Family discount") : t("Discount");
 			const qty = item.quantity || item.qty || 0;
+			const displayQty = positiveCreditNote ? Math.abs(Number.parseFloat(qty) || 0) : qty;
 			const displayRate = item.price_list_rate || item.rate || 0;
 			const subtotal = qty * displayRate;
 			return `
@@ -215,8 +218,12 @@ export function buildReceiptHTML(invoiceData) {
 							<div class="item-name">${item.item_name || item.item_code} ${isFree ? t("(FREE)") : ""}</div>
 							${buildReceiptItemCodeMarkup(item.item_code)}
 							<div class="item-details">
-								<span>${qty} × ${formatCurrency(displayRate)}</span>
-								<span><strong>${formatCurrency(subtotal)}</strong></span>
+								<span>${displayQty} × ${formatCurrency(
+									positiveCreditNote ? Math.abs(Number.parseFloat(displayRate) || 0) : displayRate
+								)}</span>
+								<span><strong>${formatCurrency(
+									positiveCreditNote ? Math.abs(subtotal) : subtotal
+								)}</strong></span>
 							</div>
 							${
 								hasDiscount
@@ -226,8 +233,8 @@ export function buildReceiptHTML(invoiceData) {
 														2
 												  )}%)`
 												: ""
-									  }</span><span>-${formatCurrency(
-											item.discount_amount || 0
+											}:</span><span>${positiveCreditNote ? "" : "-"}${formatCurrency(
+											positiveCreditNote ? Math.abs(discountAmount) : discountAmount
 									  )}</span></div>`
 									: ""
 							}
@@ -314,13 +321,13 @@ export function buildReceiptHTML(invoiceData) {
 									1
 							  )}%)`
 							: ""
-					}:</span><span>-${formatCurrency(
+					}:</span><span>${positiveCreditNote ? "" : "-"}${formatCurrency(
 									Math.abs(invoiceData.discount_amount)
 							  )}</span></div>`
 							: ""
 					}
 					<div class="total-row grand-total"><span>${t("TOTAL:")}</span><span>${formatCurrency(
-		invoiceData.grand_total
+		positiveCreditNote ? Math.abs(Number.parseFloat(invoiceData.grand_total) || 0) : invoiceData.grand_total
 	)}</span></div>
 				</div>
 
@@ -334,27 +341,37 @@ export function buildReceiptHTML(invoiceData) {
 							(p) =>
 								`<div class="payment-row"><span>${
 									t(p.mode_of_payment)
-								}:</span><span>${formatCurrency(p.amount)}</span></div>`
+								}:</span><span>${formatCurrency(
+									positiveCreditNote ? Math.abs(Number.parseFloat(p.amount) || 0) : p.amount
+								)}</span></div>`
 						)
 						.join("")}
 					<div class="payment-row total-paid"><span>${t("Total Paid:")}</span><span>${formatCurrency(
-								paidAmount
+								positiveCreditNote ? Math.abs(paidAmount) : paidAmount
 						  )}</span></div>
 					${
-						invoiceData.change_amount && invoiceData.change_amount > 0
+						invoiceData.change_amount &&
+						(positiveCreditNote ? Math.abs(invoiceData.change_amount) > 0 : invoiceData.change_amount > 0)
 							? `<div class="payment-row" style="font-weight: bold; margin-top: 5px;"><span>${t(
 									"Change:"
 							  )}</span><span>${formatCurrency(
-									invoiceData.change_amount
+									positiveCreditNote
+										? Math.abs(Number.parseFloat(invoiceData.change_amount) || 0)
+										: invoiceData.change_amount
 							  )}</span></div>`
 							: ""
 					}
 					${
-						invoiceData.outstanding_amount && invoiceData.outstanding_amount > 0
+						invoiceData.outstanding_amount &&
+						(positiveCreditNote
+							? Math.abs(invoiceData.outstanding_amount) > 0
+							: invoiceData.outstanding_amount > 0)
 							? `<div class="outstanding-row"><span>${t(
 									"BALANCE DUE:"
 							  )}</span><span>${formatCurrency(
-									invoiceData.outstanding_amount
+									positiveCreditNote
+										? Math.abs(Number.parseFloat(invoiceData.outstanding_amount) || 0)
+										: invoiceData.outstanding_amount
 							  )}</span></div>`
 							: ""
 					}

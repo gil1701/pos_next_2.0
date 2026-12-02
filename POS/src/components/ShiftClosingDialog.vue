@@ -1191,6 +1191,7 @@ import { useToast } from "../composables/useToast";
 import { usePOSSettingsStore } from "../stores/posSettings";
 import { usePOSShiftStore } from "../stores/posShift";
 import { printEODReport, printEODReportInBrowser } from "../utils/printEod";
+import { areClosingAmountsEntered, initializeClosingPayments } from "../utils/shiftClosing";
 import TranslatedHTML from "./common/TranslatedHTML.vue";
 
 const props = defineProps({
@@ -1276,13 +1277,8 @@ async function loadClosingData() {
 
 		// Make payment_reconciliation reactive
 		if (data.payment_reconciliation) {
-			data.payment_reconciliation = data.payment_reconciliation.map((payment) =>
-				reactive({
-					...payment,
-					closing_amount: payment.closing_amount ?? 0,
-					difference: 0,
-					_touched: true,
-				})
+			data.payment_reconciliation = initializeClosingPayments(data.payment_reconciliation).map(
+				(payment) => reactive(payment)
 			);
 
 			// Calculate initial differences
@@ -1320,14 +1316,7 @@ function updateClosingAmount(payment, value) {
 const canSubmit = computed(() => {
 	if (!closingData.value || !closingData.value.payment_reconciliation) return false;
 
-	// Check if all closing amounts have been manually entered
-	return closingData.value.payment_reconciliation.every(
-		(payment) =>
-			payment._touched &&
-			payment.closing_amount !== null &&
-			payment.closing_amount !== undefined &&
-			payment.closing_amount !== ""
-	);
+	return areClosingAmountsEntered(closingData.value.payment_reconciliation);
 });
 
 async function submitClosing() {

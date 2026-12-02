@@ -50,6 +50,28 @@ describe("receipt tax breakdown", () => {
 		expect(html.match(/Subtotal:/g)).toHaveLength(1);
 	});
 
+	it("prints credit-note ITBIS and other taxes as positive amounts when the aggregate is zero", () => {
+		const html = buildReceiptTaxBreakdown(
+			{
+				is_return: 1,
+				dgii_ecf_type: "34",
+				grand_total: -1593,
+				total_taxes_and_charges: 0,
+				taxes: [
+					{ description: "ITBIS", rate: 18, tax_amount: -243 },
+					{ description: "Selectivo al consumo", rate: 10, tax_amount: -50 },
+				],
+			},
+			translate,
+			formatCurrency
+		);
+
+		expect(html).toContain("ITBIS (18%):</span><span>$243.00");
+		expect(html).toContain("Selectivo al consumo (10%):</span><span>$50.00");
+		expect(html).toContain("Total impuestos:</span><span>$293.00");
+		expect(html).toContain("Subtotal:</span><span>$1300.00");
+	});
+
 	it("escapes configured tax labels and omits the section when no taxes were charged", () => {
 		const html = buildReceiptTaxBreakdown(
 			{

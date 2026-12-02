@@ -10,6 +10,8 @@ const spanishLabels = {
 	"e-NCF:": "e-NCF:",
 	"Legal name:": "Razón social:",
 	"Tax ID:": "RNC/Cédula:",
+	"Modified invoice:": "Factura modificada:",
+	"Modified e-NCF:": "e-NCF modificado:",
 };
 
 const translateToSpanish = (label) => spanishLabels[label] || label;
@@ -74,6 +76,26 @@ describe("e-CF receipt details", () => {
 		expect(
 			buildDgiiReceiptSection({ dgii_ecf_type: "45" })
 		).toContain("<strong>Comprobante Electrónico Gubernamental</strong>");
+	});
+
+	it("prints the type 34 credit note and its modified invoice/e-NCF references safely", () => {
+		const html = buildDgiiReceiptSection(
+			{
+				dgii_ecf_type: "34",
+				dgii_encf: "E340000000001",
+				dgii_modified_invoice: "ACC-SINV-<001>",
+				dgii_modified_ecf_encf: "E310000000001&",
+				customer_name: "Cliente",
+				tax_id: "101010101",
+			},
+			translateToSpanish
+		);
+
+		expect(html).toContain("<strong>Nota de Crédito Electrónica</strong>");
+		expect(html).toContain("Factura modificada:");
+		expect(html).toContain("ACC-SINV-&lt;001&gt;");
+		expect(html).toContain("e-NCF modificado:");
+		expect(html).toContain("E310000000001&amp;");
 	});
 
 	it("escapes taxpayer values and returns no section for invoices without an e-CF type", () => {

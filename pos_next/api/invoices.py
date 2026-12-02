@@ -14,6 +14,8 @@ from frappe.utils import cint, cstr, flt, get_datetime, nowdate, nowtime
 from pos_next.db_errors import is_lock_error, reraise_if_lock_error
 from pos_next.diagnostics import log_lock_failure
 from pos_next.perf import StepTimer
+from pos_next.return_tax import build_item_tax_map as _build_item_tax_map
+from pos_next.return_tax import can_refund_itbis, is_itbis_tax_row
 
 # ==========================================
 # Constants for field names (avoid typos and enable refactoring)
@@ -1967,14 +1969,6 @@ def submit_invoice(invoice=None, data=None):
 
 		# Submit invoice
 		invoice_doc.submit()
-		if (
-			doctype == DOCTYPE_SALES_INVOICE
-			and invoice_doc.get("is_return")
-			and str(invoice_doc.get("dgii_ecf_type") or "") == "34"
-		):
-			from pos_next.api.credit_notes import generate_credit_note_xml
-
-			generate_credit_note_xml(invoice_doc)
 		invoice_submitted = True
 		timer.mark("submit")
 
@@ -2104,9 +2098,10 @@ def submit_invoice(invoice=None, data=None):
 		if str(invoice_doc.get("dgii_ecf_type") or "") == "34":
 			from pos_next.api.credit_notes import get_credit_note_print_data
 
+			credit_note_data = get_credit_note_print_data(invoice_doc.name)
 			result["ecf_credit_note"] = {
-				"encf": invoice_doc.get("dgii_encf"),
-				**get_credit_note_print_data(invoice_doc.name),
+				**credit_note_data,
+				"encf": credit_note_data.get("dgii_encf") or invoice_doc.get("dgii_encf"),
 			}
 
 		# Include offline_id in response for client-side tracking
@@ -2709,44 +2704,6 @@ def get_invoice_for_return(invoice_name):
 	invoice_dict["items"] = updated_items
 	return invoice_dict
 
-
-def _parse_item_wise_tax_detail(raw_detail):
-	"""Parse item_wise_tax_detail from string or dict format."""
-	if not raw_detail:
-		return {}
-	if isinstance(raw_detail, str):
-		return json.loads(raw_detail)
-	return raw_detail
-
-
-def _build_item_tax_map(taxes: list) -> dict:
-	"""Build item_code -> tax_amount map from taxes child table.
-
-	Args:
-	    taxes: List of tax row dicts containing item_wise_tax_detail
-
-	Returns:
-	    Dict mapping item_code to total tax amount (absolute value)
-
-	Note:
-	    item_wise_tax_detail format: {"ITEM-CODE": [tax_rate, tax_amount]}
-	    Return documents have negative amounts, hence abs() is used.
-	"""
-	from collections import defaultdict
-
-	tax_map = defaultdict(float)
-
-	for tax_row in taxes:
-		try:
-			details = _parse_item_wise_tax_detail(tax_row.get("item_wise_tax_detail"))
-			for item_code, (_, tax_amount) in details.items():
-				tax_map[item_code] += abs(flt(tax_amount))
-		except (json.JSONDecodeError, TypeError, ValueError, KeyError):
-			continue
-
-	return dict(tax_map)
-
-
 def _remap_foreign_payment_modes(payments_data, current_profile, original_profile):
 	"""Remap payment modes that don't belong to the current POS profile.
 
@@ -2909,6 +2866,7 @@ def prepare_return_invoice(invoice_name, pos_opening_shift=None):
 		.select(
 			si.docstatus,
 			si.is_return,
+			si.company,
 			si.pos_profile,
 			si.posting_date,
 			si.is_pos,
@@ -3030,7 +2988,18 @@ def prepare_return_invoice(invoice_name, pos_opening_shift=None):
 		"total_taxes_and_charges": invoice_info.total_taxes_and_charges,
 	}
 
-	item_tax_map = _build_item_tax_map(return_dict.get("taxes", []))
+	company_country = frappe.db.get_value("Company", invoice_info.company, "country")
+	return_dict["_original_invoice"]["itbis_refund_allowed"] = (
+		company_country not in {"Dominican Republic", "República Dominicana"}
+		or can_refund_itbis(nowdate(), invoice_info.posting_date)
+	)
+
+	tax_rows = return_dict.get("taxes", [])
+	return_items = return_dict.get("items", [])
+	item_tax_map = _build_item_tax_map(tax_rows, return_items)
+	itbis_tax_map = _build_item_tax_map(
+		[tax for tax in tax_rows if is_itbis_tax_row(tax)], return_items
+	)
 
 	# Check if taxes are inclusive by inspecting the tax rows copied from the original
 	# invoice (immutable after submission, unlike POS Settings which can change later).
@@ -3055,9 +3024,9 @@ def prepare_return_invoice(invoice_name, pos_opening_shift=None):
 		# Get rate breakdown for display
 		price_list_rate = flt(item.get("price_list_rate") or item.get("rate"), precision)
 		net_rate = flt(item.get("net_rate") or item.get("rate"), precision)
-		tax_per_unit = (
-			flt(item_tax_map.get(item.get("item_code"), 0) / original_qty, precision) if original_qty else 0
-		)
+		tax_key = item.get("sales_invoice_item") or item.get("name") or item.get("item_code")
+		tax_per_unit = flt(item_tax_map.get(tax_key, 0) / original_qty, precision) if original_qty else 0
+		itbis_per_unit = flt(itbis_tax_map.get(tax_key, 0) / original_qty, precision) if original_qty else 0
 
 		# For inclusive taxes, use the original rate (already includes tax) to prevent
 		# ERPNext from back-calculating and double-reducing the tax.
@@ -3083,6 +3052,7 @@ def prepare_return_invoice(invoice_name, pos_opening_shift=None):
 			"discount_per_unit": discount_per_unit,
 			"amount": flt(item_rate * -remaining_qty, precision),
 			"tax_per_unit": tax_per_unit,
+			"itbis_per_unit": itbis_per_unit,
 			"rate_with_tax": rate_with_tax,
 			"tax_included_in_rate": tax_inclusive,
 		}

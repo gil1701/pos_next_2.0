@@ -417,6 +417,23 @@ def _aggregate_payment(payments, mode_of_payment, amount, opening_amount=0):
 	)
 
 
+def _process_payment_entry(payment_entry, payments, summary):
+	"""Add a received Payment Entry to drawer reconciliation and collected totals."""
+	amount = get_base_value(payment_entry, "paid_amount", "base_paid_amount")
+	summary["collected_total"] += amount
+	_aggregate_payment(payments, payment_entry.get("mode_of_payment"), amount)
+	return amount
+
+
+def _get_unconfirmed_payment_modes(payment_reconciliation):
+	"""Return payment modes whose counted amounts were not explicitly entered."""
+	return [
+		row.get("mode_of_payment") or _("(unnamed payment method)")
+		for row in payment_reconciliation or []
+		if row.get("_touched") is not True or row.get("closing_amount") in (None, "")
+	]
+
+
 def _aggregate_tax(taxes, account_head, rate, amount):
 	"""Add or update tax amount for an account."""
 	for tax in taxes:
@@ -442,28 +459,10 @@ def _process_invoice(invoice, invoice_field, company_currency, cash_mode, paymen
 	base_grand_total = get_base_value(invoice, "grand_total", "base_grand_total", conversion_rate)
 	base_net_total = get_base_value(invoice, "net_total", "base_net_total", conversion_rate)
 
-	# Credit returns with no payment rows were added to customer credit —
-	# no money entered or left the drawer.  Skip entirely.
-	if is_return and not invoice.payments:
-		return frappe._dict(
-			{
-				invoice_field: invoice.name,
-				"posting_date": invoice.posting_date,
-				"grand_total": 0,
-				"transaction_currency": invoice.get("currency") or company_currency,
-				"transaction_amount": flt(invoice.get("grand_total")),
-				"customer": invoice.customer,
-				"is_return": is_return,
-				"return_against": invoice.get("return_against"),
-				"collected_amount": 0,
-				"outstanding_amount": 0,
-			}
-		)
-
 	# Money actually collected on this sale, in company currency.  A pure
 	# Pay-on-Account credit sale has paid_amount == 0; a partial sale carries
-	# only its cash/card down-payment.  Returns keep the full (signed) amount —
-	# the return branch already reflects real refunds via payment rows.
+	# only its cash/card down-payment.  For returns, only payment rows represent
+	# money refunded; a credit-only return must not change the drawer balance.
 	# paid_amount is the raw tendered total, so change given back to the
 	# customer (e.g. a $20 bill on a $15.50 sale) must be netted out — it
 	# never stayed in the drawer.
@@ -474,7 +473,12 @@ def _process_invoice(invoice, invoice_field, company_currency, cash_mode, paymen
 	# replacing them: grand_total / net_total / taxes stay invoiced so they
 	# keep tying to the GL and to every existing report, while
 	# collected_amount / outstanding_total answer "what is in the drawer".
-	collected = base_grand_total if is_return else base_paid
+	collected = (
+		sum(get_base_value(payment, "amount", "base_amount", conversion_rate) for payment in invoice.payments)
+		- base_change
+		if is_return
+		else base_paid
+	)
 	outstanding = 0 if is_return else (base_grand_total - base_paid)
 
 	# Build transaction record
@@ -622,8 +626,7 @@ def make_closing_shift_from_opening(opening_shift):
 				}
 			)
 		)
-		amount = get_base_value(py, "paid_amount", "base_paid_amount")
-		_aggregate_payment(payments, py.mode_of_payment, amount)
+		_process_payment_entry(py, payments, summary)
 
 	# Process POS Expenses — reduce expected cash per payment mode
 	from pos_next.api.expenses import get_pos_expenses
@@ -698,6 +701,16 @@ def make_closing_shift_from_opening(opening_shift):
 @frappe.whitelist()
 def submit_closing_shift(closing_shift):
 	closing_shift = json.loads(closing_shift)
+	payment_reconciliation = closing_shift.get("payment_reconciliation") or []
+	unconfirmed_modes = _get_unconfirmed_payment_modes(payment_reconciliation)
+	if unconfirmed_modes:
+		frappe.throw(
+			_("Enter the actual counted amount for each payment method: {0}").format(", ".join(unconfirmed_modes)),
+			title=_("Counted Amount Required"),
+		)
+	for payment in payment_reconciliation:
+		payment.pop("_touched", None)
+	closing_shift["payment_reconciliation"] = payment_reconciliation
 	closing_shift_doc = frappe.get_doc(closing_shift)
 	closing_shift_doc.flags.ignore_permissions = True
 	closing_shift_doc.save()

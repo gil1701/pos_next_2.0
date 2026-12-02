@@ -20,20 +20,23 @@ function getTaxLabel(tax, translate) {
 
 /** Build the receipt's per-tax lines from ERPNext tax rows, retaining a combined total. */
 export function buildReceiptTaxBreakdown(invoiceData, translate, formatCurrency) {
-	const totalTaxes = Number.parseFloat(
-		invoiceData?.total_taxes_and_charges ?? invoiceData?.total_tax
-	) || 0;
-	if (!totalTaxes) return "";
-
+	const positiveCreditNote = invoiceData?.is_return && String(invoiceData?.dgii_ecf_type) === "34";
 	const taxes = Array.isArray(invoiceData?.taxes) ? invoiceData.taxes : [];
+	const reportedTotal = Number.parseFloat(
+		invoiceData?.total_taxes_and_charges ?? invoiceData?.total_tax
+	);
+	const rowsTotal = taxes.reduce((sum, tax) => sum + (Number.parseFloat(tax?.tax_amount) || 0), 0);
+	const totalTaxes = Number.isFinite(reportedTotal) && reportedTotal !== 0 ? reportedTotal : rowsTotal;
+	if (!totalTaxes && !taxes.some((tax) => Number.parseFloat(tax?.tax_amount))) return "";
+
 	const rowsWithAmounts = taxes.filter((tax) => Number.parseFloat(tax?.tax_amount));
 	const taxLines = rowsWithAmounts
-		.map(
-			(tax) =>
-				`<div class="total-row"><span>${escapeHtml(getTaxLabel(tax, translate))}:</span><span>${formatCurrency(
-					Number.parseFloat(tax.tax_amount)
-				)}</span></div>`
-		)
+		.map((tax) => {
+			const amount = Number.parseFloat(tax.tax_amount);
+			return `<div class="total-row"><span>${escapeHtml(getTaxLabel(tax, translate))}:</span><span>${formatCurrency(
+				positiveCreditNote ? Math.abs(amount) : amount
+			)}</span></div>`;
+		})
 		.join("");
 
 	const configuredTaxTypes = taxes
@@ -48,8 +51,8 @@ export function buildReceiptTaxBreakdown(invoiceData, translate, formatCurrency)
 
 	const subtotal = (Number.parseFloat(invoiceData?.grand_total) || 0) - totalTaxes;
 	return `<div class="total-row"><span>${translate("Subtotal:")}</span><span>${formatCurrency(
-		subtotal
+		positiveCreditNote ? Math.abs(subtotal) : subtotal
 	)}</span></div>${taxLines}${taxTypesLine}<div class="total-row"><span>${translate(
 		"Total taxes:"
-	)}</span><span>${formatCurrency(totalTaxes)}</span></div>`;
+	)}</span><span>${formatCurrency(positiveCreditNote ? Math.abs(totalTaxes) : totalTaxes)}</span></div>`;
 }

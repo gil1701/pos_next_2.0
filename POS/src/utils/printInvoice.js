@@ -200,6 +200,9 @@ export function buildReceiptHTML(invoiceData) {
 	const itemsHtml = items
 		.map((item) => {
 			const discountAmount = Number.parseFloat(item.discount_amount) || 0;
+			const qty = item.quantity || item.qty || 0;
+			const discountTotal = Math.abs(discountAmount) * Math.abs(Number.parseFloat(qty) || 0);
+			const displayDiscountTotal = formatCurrency(discountTotal);
 			const hasDiscount =
 				(item.discount_percentage && Number.parseFloat(item.discount_percentage) > 0) ||
 				(positiveCreditNote ? Math.abs(discountAmount) > 0 : discountAmount > 0);
@@ -209,7 +212,6 @@ export function buildReceiptHTML(invoiceData) {
 				item.discount_source === "friends_and_family" ||
 				item.posnext_discount_source === "friends_and_family";
 			const discountLabel = isFnf ? t("Friends & Family discount") : t("Discount");
-			const qty = item.quantity || item.qty || 0;
 			const displayQty = positiveCreditNote ? Math.abs(Number.parseFloat(qty) || 0) : qty;
 			const displayRate = item.price_list_rate || item.rate || 0;
 			const subtotal = qty * displayRate;
@@ -233,9 +235,7 @@ export function buildReceiptHTML(invoiceData) {
 														2
 												  )}%)`
 												: ""
-											}:</span><span>${positiveCreditNote ? "" : "-"}${formatCurrency(
-											positiveCreditNote ? Math.abs(discountAmount) : discountAmount
-									  )}</span></div>`
+										}:</span><span>${positiveCreditNote ? "" : "-"}${displayDiscountTotal}</span></div>`
 									: ""
 							}
 							${

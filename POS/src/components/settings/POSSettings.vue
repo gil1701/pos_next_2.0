@@ -705,6 +705,30 @@
 												:description="__('Enable product returns')"
 											/>
 											<CheckboxField
+												:model-value="settings.enable_electronic_invoicing"
+												@update:model-value="handleElectronicInvoicingChange"
+												:label="__('Enable Electronic Invoicing (DGII)')"
+												:description="__('Allow POS Next to issue DGII electronic fiscal receipts and credit notes')"
+											/>
+											<div class="ps-6 flex items-center gap-3">
+												<Button
+													@click="checkDgiiEncfInstallation"
+													:loading="checkingDgiiEncf"
+													variant="outline"
+													size="sm"
+												>
+													{{ __('Verify dgii_encf') }}
+												</Button>
+												<span class="text-xs text-gray-500" role="status">
+													{{ dgiiEncfStatusMessage }}
+												</span>
+											</div>
+											<p class="ps-6 text-xs text-gray-500">
+												{{
+													__('Turning this off pauses new e-CF issuance; previously issued invoices and sequence usage remain unchanged.')
+												}}
+											</p>
+											<CheckboxField
 												v-model="settings.allow_write_off_change"
 												:label="__('Allow Write Off Change')"
 												:description="__('Write off small change amounts')"
@@ -1211,6 +1235,7 @@ const settings = ref({
 	disable_rounded_total: 1,
 	allow_credit_sale: 0,
 	allow_return: 0,
+	enable_electronic_invoicing: 0,
 	allow_write_off_change: 0,
 	allow_partial_payment: 0,
 	silent_print: 0,
@@ -1287,6 +1312,22 @@ const warehousesResource = createResource({
 
 // Track original allow_negative_stock value for detecting changes
 const originalAllowNegativeStock = ref(null);
+const originalElectronicInvoicing = ref(null);
+const dgiiEncfInstalled = ref(null);
+const dgiiEncfGlobalEnabled = ref(null);
+const checkingDgiiEncf = ref(false);
+const dgiiEncfStatusMessage = computed(() => {
+	if (dgiiEncfInstalled.value === true && dgiiEncfGlobalEnabled.value === true) {
+		return __("dgii_encf is installed and electronic invoicing is enabled for this company.");
+	}
+	if (dgiiEncfInstalled.value === true && dgiiEncfGlobalEnabled.value === false) {
+		return __(
+			"Electronic invoicing is disabled in ECF Settings for this company. Enable it there before enabling e-CF in POS Next."
+		);
+	}
+	if (dgiiEncfInstalled.value === false) return __("dgii_encf is not installed. Install and migrate it before enabling e-CF.");
+	return __("Verify dgii_encf and the company e-CF status before enabling e-CF.");
+});
 
 const settingsResource = createResource({
 	url: "pos_next.pos_next.doctype.pos_settings.pos_settings.get_pos_settings",
@@ -1301,8 +1342,10 @@ const settingsResource = createResource({
 			settings.value.pos_profile = props.posProfile;
 			// Store original value
 			originalAllowNegativeStock.value = data.allow_negative_stock;
+			originalElectronicInvoicing.value = data.enable_electronic_invoicing ?? 0;
 			// Update event system snapshot
 			updateSettingsSnapshot(settings.value);
+			checkDgiiEncfInstallation({ notify: false });
 		}
 		loading.value = false;
 	},
@@ -1364,6 +1407,8 @@ function handleClose() {
 async function loadSettings() {
 	if (!props.posProfile) return;
 	loading.value = true;
+	dgiiEncfInstalled.value = null;
+	dgiiEncfGlobalEnabled.value = null;
 	settings.value.pos_profile = props.posProfile;
 
 	// Always set the current warehouse from props (from current shift/profile)
@@ -1388,9 +1433,77 @@ async function loadSettings() {
 	}
 }
 
+function handleElectronicInvoicingChange(enabled) {
+	if (
+		Boolean(enabled) &&
+		(dgiiEncfInstalled.value !== true || dgiiEncfGlobalEnabled.value !== true)
+	) {
+		showError(
+				dgiiEncfInstalled.value === true && dgiiEncfGlobalEnabled.value === false
+				? dgiiEncfStatusMessage.value
+				: __("Verify dgii_encf and the company e-CF status before enabling e-CF.")
+		);
+		return;
+	}
+	settings.value.enable_electronic_invoicing = enabled ? 1 : 0;
+}
+
+async function checkDgiiEncfInstallation({ notify = true } = {}) {
+	if (!props.posProfile) {
+		showError(__("POS Profile not found"));
+		return;
+	}
+	checkingDgiiEncf.value = true;
+	try {
+		const result = await call(
+			"pos_next.pos_next.doctype.pos_settings.pos_settings.check_dgii_encf_installation",
+			{ pos_profile: props.posProfile }
+		);
+		const status = result?.message || result || {};
+		dgiiEncfInstalled.value = Boolean(status.installed);
+		dgiiEncfGlobalEnabled.value = Boolean(status.global_enabled ?? status.enabled);
+		if (dgiiEncfInstalled.value && dgiiEncfGlobalEnabled.value) {
+			if (notify) {
+				showSuccess(
+					status.message ||
+						__("dgii_encf is installed and electronic invoicing is enabled for this company.")
+				);
+			}
+		} else {
+			settings.value.enable_electronic_invoicing = 0;
+			if (notify) {
+				showError(
+					status.message ||
+						(dgiiEncfInstalled.value
+							? dgiiEncfStatusMessage.value
+							: __("Install and migrate dgii_encf before enabling electronic invoicing."))
+				);
+			}
+		}
+	} catch (error) {
+		log.error("Error checking dgii_encf installation:", error);
+		dgiiEncfInstalled.value = null;
+		dgiiEncfGlobalEnabled.value = null;
+		if (notify) showError(error.message || __("Unable to verify dgii_encf installation."));
+	} finally {
+		checkingDgiiEncf.value = false;
+	}
+}
+
 async function saveSettings() {
 	if (!props.posProfile) {
 		showError(__("POS Profile not found"));
+		return;
+	}
+	if (
+		Boolean(settings.value.enable_electronic_invoicing) &&
+		(dgiiEncfInstalled.value !== true || dgiiEncfGlobalEnabled.value !== true)
+	) {
+		showError(
+			dgiiEncfInstalled.value === true && dgiiEncfGlobalEnabled.value === false
+				? dgiiEncfStatusMessage.value
+				: __("Verify dgii_encf and the company e-CF status before enabling e-CF.")
+		);
 		return;
 	}
 
@@ -1399,6 +1512,10 @@ async function saveSettings() {
 	const warehouseChanged = selectedWarehouse.value !== oldWarehouse;
 	const negativeStockChanged =
 		originalAllowNegativeStock.value !== settings.value.allow_negative_stock;
+	const electronicInvoicingChanged =
+		originalElectronicInvoicing.value !== null &&
+			Boolean(originalElectronicInvoicing.value) !==
+			Boolean(settings.value.enable_electronic_invoicing);
 	const taxInclusiveChanged =
 		originalTaxInclusive.value !== null &&
 		originalTaxInclusive.value !== settings.value.tax_inclusive;
@@ -1424,6 +1541,7 @@ async function saveSettings() {
 			settings.value.pos_profile = props.posProfile;
 			// Update original values after successful save
 			originalAllowNegativeStock.value = result.allow_negative_stock;
+			originalElectronicInvoicing.value = result.enable_electronic_invoicing ?? 0;
 			originalTaxInclusive.value = result.tax_inclusive;
 		}
 
@@ -1454,8 +1572,8 @@ async function saveSettings() {
 		// A page reload ensures all components get the fresh setting and
 		// prevents inconsistent state. Event listeners are still notified
 		// before reload for any cleanup needed.
-		if (negativeStockChanged) {
-			log.info("Stock policy changed, reloading page for consistency...");
+		if (negativeStockChanged || electronicInvoicingChanged) {
+			log.info("Critical POS policy changed, reloading page for consistency...");
 			window.location.reload();
 			return;
 		}

@@ -2182,33 +2182,33 @@
 </template>
 
 <script setup>
-import { usePOSSettingsStore } from "@/stores/posSettings";
+import { usePOSSettingsStore } from "@/stores/posSettings"
 import {
 	DEFAULT_CURRENCY,
 	formatCurrency as formatCurrencyUtil,
 	getCurrencySymbol,
 	roundCurrency,
-} from "@/utils/currency";
-import { offlineWorker } from "@/utils/offline/workerClient";
-import { logger } from "@/utils/logger";
+} from "@/utils/currency"
+import { offlineWorker } from "@/utils/offline/workerClient"
+import { logger } from "@/utils/logger"
 import {
 	buildPosEcfPayload,
 	isDgiiTaxpayerVerified as verifyDgiiTaxpayer,
 	lookupVerifiedDgiiTaxpayer,
 	normalizeDgiiTaxId,
 	requiresDgiiTaxpayer as shouldRequireDgiiTaxpayer,
-} from "@/utils/dgiiEcf";
-import { Dialog, FeatherIcon, createResource, call } from "frappe-ui";
-import { computed, ref, watch, nextTick } from "vue";
-import { useToast } from "@/composables/useToast";
-import { useLongPress } from "@/composables/useLongPress";
-import { usePaymentNumpad } from "@/composables/usePaymentNumpad";
-import { useResponsivePayment } from "@/composables/useResponsivePayment";
-import { useQuickAmounts } from "@/composables/useQuickAmounts";
+} from "@/utils/dgiiEcf"
+import { Dialog, FeatherIcon, createResource, call } from "frappe-ui"
+import { computed, ref, watch, nextTick } from "vue"
+import { useToast } from "@/composables/useToast"
+import { useLongPress } from "@/composables/useLongPress"
+import { usePaymentNumpad } from "@/composables/usePaymentNumpad"
+import { useResponsivePayment } from "@/composables/useResponsivePayment"
+import { useQuickAmounts } from "@/composables/useQuickAmounts"
 
-const log = logger.create("PaymentDialog");
-const settingsStore = usePOSSettingsStore();
-const { showWarning, showInfo } = useToast();
+const log = logger.create("PaymentDialog")
+const settingsStore = usePOSSettingsStore()
+const { showWarning, showInfo } = useToast()
 
 const props = defineProps({
 	modelValue: Boolean,
@@ -2294,7 +2294,7 @@ const props = defineProps({
 		type: Number,
 		default: 0,
 	},
-});
+})
 
 const emit = defineEmits([
 	"update:modelValue",
@@ -2303,30 +2303,30 @@ const emit = defineEmits([
 	"update-additional-discount",
 	"show-offers",
 	"show-coupon",
-]);
+])
 
 const show = computed({
 	get: () => props.modelValue,
 	set: (val) => emit("update:modelValue", val),
-});
+})
 
-const paymentMethods = ref([]);
-const loadingPaymentMethods = ref(false);
-const lastSelectedMethod = ref(null);
+const paymentMethods = ref([])
+const loadingPaymentMethods = ref(false)
+const lastSelectedMethod = ref(null)
 // "Pay on Receivable Account": AR accounts offered as payment options. Selecting one makes
 // it the single active payment way (like Cash); the amount allocated to it becomes the
 // invoice outstanding on that account (its debit_to).
-const receivableAccounts = ref([]);
-const selectedReceivableAccount = ref("");
-const customAmount = ref("");
-const paymentEntries = ref([]);
-const customerCredit = ref([]);
+const receivableAccounts = ref([])
+const selectedReceivableAccount = ref("")
+const customAmount = ref("")
+const paymentEntries = ref([])
+const customerCredit = ref([])
 const customerBalance = ref({
 	total_outstanding: 0,
 	total_credit: 0,
 	net_balance: 0,
-});
-const loadingCredit = ref(false);
+})
+const loadingCredit = ref(false)
 
 // Wallet state
 const walletInfo = ref({
@@ -2336,144 +2336,168 @@ const walletInfo = ref({
 	wallet_name: null,
 	balance_points: 0,
 	magento_loyalty: false,
-});
-const loadingWallet = ref(false);
-const walletPaymentMethods = ref(new Set()); // Set of mode_of_payment names that are wallet payments
+})
+const loadingWallet = ref(false)
+const walletPaymentMethods = ref(new Set()) // Set of mode_of_payment names that are wallet payments
 
 // Delivery date for Sales Orders
-const deliveryDate = ref("");
-const today = new Date().toISOString().split("T")[0];
-const isSalesOrder = computed(() => props.targetDoctype === "Sales Order");
-const dgiiEcfConfig = ref(null);
-const dgiiConfigLoaded = ref(false);
-const dgiiLookupLoading = ref(false);
-const dgiiEcfType = ref("32");
-const dgiiEcf44TaxAdjustment = ref("zero");
-const dgiiTaxId = ref("");
-const dgiiLookupResult = ref(null);
-let dgiiLookupPromise = null;
-let dgiiLookupPromiseTaxId = null;
-const showDgiiEcf = computed(
-	() => Boolean(props.enableDgiiEcf && dgiiEcfConfig.value?.enabled && !isSalesOrder.value)
-);
+const deliveryDate = ref("")
+const today = new Date().toISOString().split("T")[0]
+const isSalesOrder = computed(() => props.targetDoctype === "Sales Order")
+const dgiiEcfConfig = ref(null)
+const dgiiConfigLoaded = ref(false)
+const dgiiLookupLoading = ref(false)
+const dgiiEcfType = ref("32")
+const dgiiEcf44TaxAdjustment = ref("zero")
+const dgiiTaxId = ref("")
+const dgiiLookupResult = ref(null)
+let dgiiLookupPromise = null
+let dgiiLookupPromiseTaxId = null
+const showDgiiEcf = computed(() =>
+	Boolean(
+		props.enableDgiiEcf && dgiiEcfConfig.value?.enabled && !isSalesOrder.value,
+	),
+)
 const requiresDgiiTaxpayer = computed(() =>
-	shouldRequireDgiiTaxpayer(dgiiEcfType.value, props.grandTotal)
-);
+	shouldRequireDgiiTaxpayer(dgiiEcfType.value, props.grandTotal),
+)
 const isDgiiTaxpayerVerified = computed(() =>
-	verifyDgiiTaxpayer(dgiiTaxId.value, dgiiLookupResult.value)
-);
+	verifyDgiiTaxpayer(dgiiTaxId.value, dgiiLookupResult.value),
+)
 
 watch(
 	() => [dgiiEcfType.value, showDgiiEcf.value, dgiiEcf44TaxAdjustment.value],
 	([ecfType, enabled, adjustment]) =>
-		emit("update-ecf-tax-adjustment", enabled && ecfType === "44" ? adjustment : null),
-	{ immediate: true }
-);
+		emit(
+			"update-ecf-tax-adjustment",
+			enabled && ecfType === "44" ? adjustment : null,
+		),
+	{ immediate: true },
+)
 
 async function loadDgiiEcfConfig() {
-	dgiiConfigLoaded.value = false;
-	const cacheKey = `pos-next-dgii-ecf:${props.company}`;
-	let cachedConfig = null;
+	dgiiConfigLoaded.value = false
+	const cacheKey = `pos-next-dgii-ecf:${props.company}:${props.posProfile}`
+	let cachedConfig = null
 	try {
-		cachedConfig = JSON.parse(localStorage.getItem(cacheKey) || "null");
+		cachedConfig = JSON.parse(localStorage.getItem(cacheKey) || "null")
 	} catch {
-		cachedConfig = null;
+		cachedConfig = null
 	}
 	if (props.isOffline) {
-		dgiiEcfConfig.value = cachedConfig || { enabled: false };
-		dgiiConfigLoaded.value = true;
-		return;
+		dgiiEcfConfig.value = cachedConfig || { enabled: false }
+		dgiiConfigLoaded.value = true
+		return
 	}
 	try {
 		const response = await call("pos_next.api.dgii.get_pos_ecf_config", {
 			company: props.company,
-		});
-		dgiiEcfConfig.value = response?.message || response || { enabled: false };
+			pos_profile: props.posProfile,
+		})
+		dgiiEcfConfig.value = response?.message || response || { enabled: false }
 		try {
-			localStorage.setItem(cacheKey, JSON.stringify(dgiiEcfConfig.value));
+			localStorage.setItem(cacheKey, JSON.stringify(dgiiEcfConfig.value))
 		} catch (storageError) {
-			log.debug("Unable to cache DGII e-CF configuration", storageError);
+			log.debug("Unable to cache DGII e-CF configuration", storageError)
 		}
 	} catch (error) {
-		log.warn("Unable to load DGII e-CF configuration", error);
-		dgiiEcfConfig.value = cachedConfig || { enabled: false };
+		log.warn("Unable to load DGII e-CF configuration", error)
+		dgiiEcfConfig.value = cachedConfig || { enabled: false }
 	} finally {
-		dgiiConfigLoaded.value = true;
+		dgiiConfigLoaded.value = true
 	}
 }
 
 async function lookupDgiiTaxpayer() {
-	const taxId = normalizeDgiiTaxId(dgiiTaxId.value);
+	const taxId = normalizeDgiiTaxId(dgiiTaxId.value)
 	if (![9, 11].includes(taxId.length)) {
-		showWarning(__("RNC/Cédula must contain 9 or 11 digits."));
-		return false;
+		showWarning(__("RNC/Cédula must contain 9 or 11 digits."))
+		return false
 	}
 	if (props.isOffline) {
-		showWarning(__("An online connection is required to search the imported DGII list."));
-		return false;
+		showWarning(
+			__("An online connection is required to search the imported DGII list."),
+		)
+		return false
 	}
-	if (dgiiLookupPromise && dgiiLookupPromiseTaxId === taxId) return dgiiLookupPromise;
+	if (dgiiLookupPromise && dgiiLookupPromiseTaxId === taxId)
+		return dgiiLookupPromise
 
-	dgiiLookupLoading.value = true;
-	dgiiLookupResult.value = null;
+	dgiiLookupLoading.value = true
+	dgiiLookupResult.value = null
 	const lookupPromise = (async () => {
 		try {
-			const result = await lookupVerifiedDgiiTaxpayer(taxId, (normalizedTaxId) =>
-				call("pos_next.api.dgii.lookup_taxpayer", { tax_id: normalizedTaxId })
-			);
-			if (normalizeDgiiTaxId(dgiiTaxId.value) !== taxId) return false;
-			dgiiLookupResult.value = result.taxpayer;
+			const result = await lookupVerifiedDgiiTaxpayer(
+				taxId,
+				(normalizedTaxId) =>
+					call("pos_next.api.dgii.lookup_taxpayer", {
+						tax_id: normalizedTaxId,
+						pos_profile: props.posProfile,
+					}),
+			)
+			if (normalizeDgiiTaxId(dgiiTaxId.value) !== taxId) return false
+			dgiiLookupResult.value = result.taxpayer
 			if (!result.verified) {
-				showWarning(__("No active taxpayer was found for this RNC/Cédula."));
+				showWarning(__("No active taxpayer was found for this RNC/Cédula."))
 			}
-			return result.verified;
+			return result.verified
 		} catch (error) {
-			showWarning(error.message || __("Unable to search the imported DGII list."));
-			return false;
+			showWarning(
+				error.message || __("Unable to search the imported DGII list."),
+			)
+			return false
 		} finally {
-			dgiiLookupLoading.value = false;
+			dgiiLookupLoading.value = false
 		}
-	})();
-	dgiiLookupPromise = lookupPromise;
-	dgiiLookupPromiseTaxId = taxId;
+	})()
+	dgiiLookupPromise = lookupPromise
+	dgiiLookupPromiseTaxId = taxId
 	try {
-		return await lookupPromise;
+		return await lookupPromise
 	} finally {
 		if (dgiiLookupPromise === lookupPromise) {
-			dgiiLookupPromise = null;
-			dgiiLookupPromiseTaxId = null;
+			dgiiLookupPromise = null
+			dgiiLookupPromiseTaxId = null
 		}
 	}
 }
 
 async function validateDgiiBeforePayment() {
-	if (isSalesOrder.value) return true;
-	if (!props.enableDgiiEcf) return true;
+	if (isSalesOrder.value) return true
+	if (!props.enableDgiiEcf) return true
 	if (!dgiiConfigLoaded.value && !props.isOffline) {
-		showWarning(__("Wait for the electronic fiscal receipt settings to load."));
-		return false;
+		showWarning(__("Wait for the electronic fiscal receipt settings to load."))
+		return false
 	}
-	if (!showDgiiEcf.value) return true;
+	if (!showDgiiEcf.value) return true
 	if (!dgiiEcfConfig.value.ready) {
-		showWarning(__("Configure an active e-CF sequence in ECF Settings before selling."));
-		return false;
+		showWarning(
+			__("Configure an active e-CF sequence in ECF Settings before selling."),
+		)
+		return false
 	}
 	if (!dgiiEcfConfig.value.available_types?.includes(dgiiEcfType.value)) {
-		showWarning(__("No active DGII sequence is available for the selected e-CF type."));
-		return false;
+		showWarning(
+			__("No active DGII sequence is available for the selected e-CF type."),
+		)
+		return false
 	}
 	if (props.isOffline && requiresDgiiTaxpayer.value) {
-		showWarning(__("Reconnect to DGII before completing this e-CF sale."));
-		return false;
+		showWarning(__("Reconnect to DGII before completing this e-CF sale."))
+		return false
 	}
 	if (requiresDgiiTaxpayer.value && !isDgiiTaxpayerVerified.value) {
 		if (!normalizeDgiiTaxId(dgiiTaxId.value)) {
-			showWarning(__("This e-CF requires an active RNC/Cédula from the imported DGII list."));
-			return false;
+			showWarning(
+				__(
+					"This e-CF requires an active RNC/Cédula from the imported DGII list.",
+				),
+			)
+			return false
 		}
-		return await lookupDgiiTaxpayer();
+		return await lookupDgiiTaxpayer()
 	}
-	return true;
+	return true
 }
 
 function getDgiiPaymentData() {
@@ -2483,16 +2507,16 @@ function getDgiiPaymentData() {
 		grandTotal: props.grandTotal,
 		taxId: dgiiTaxId.value,
 		taxpayer: dgiiLookupResult.value,
-	});
+	})
 	if (payload.dgii_ecf_type === "44") {
-		payload.dgii_ecf44_tax_adjustment = dgiiEcf44TaxAdjustment.value;
+		payload.dgii_ecf44_tax_adjustment = dgiiEcf44TaxAdjustment.value
 	}
-	return payload;
+	return payload
 }
 
 // Column refs for height matching
-const rightColumnRef = ref(null);
-const rightColumnMinHeight = ref("auto");
+const rightColumnRef = ref(null)
+const rightColumnMinHeight = ref("auto")
 
 // Use responsive payment composable for viewport tracking and dynamic sizing
 const {
@@ -2507,17 +2531,17 @@ const {
 	dynamicButtonHeight,
 	mobileButtonSize,
 	dynamicNumpadSize,
-} = useResponsivePayment();
+} = useResponsivePayment()
 
 // Calculate and sync column heights when dialog opens
 function syncColumnHeights() {
 	nextTick(() => {
 		if (rightColumnRef.value) {
-			const rightHeight = rightColumnRef.value.offsetHeight;
+			const rightHeight = rightColumnRef.value.offsetHeight
 			// Preserve initial height to prevent shrinking when Quick Amounts is hidden
-			rightColumnMinHeight.value = `${rightHeight}px`;
+			rightColumnMinHeight.value = `${rightHeight}px`
 		}
-	});
+	})
 }
 
 // Watch for dialog open to sync heights
@@ -2526,74 +2550,86 @@ watch(
 	(isOpen) => {
 		if (isOpen) {
 			// Reset min height when dialog opens so we can measure fresh
-			rightColumnMinHeight.value = "auto";
+			rightColumnMinHeight.value = "auto"
 			// Small delay to ensure DOM is rendered
-			setTimeout(syncColumnHeights, 100);
+			setTimeout(syncColumnHeights, 100)
 		}
-	}
-);
+	},
+)
 
 // Handle Enter key from numpad keyboard input
 function handleNumpadEnter(value) {
 	if (value > 0 && lastSelectedMethod.value) {
-		numpadAddPayment();
+		numpadAddPayment()
 	} else if (!value && exactCashMethod.value) {
-		payExactCash();
-	} else if (remainingAmount.value === 0 && totalPaid.value > 0 && canComplete.value) {
+		payExactCash()
+	} else if (
+		remainingAmount.value === 0 &&
+		totalPaid.value > 0 &&
+		canComplete.value
+	) {
 		// If fully paid and can complete, trigger complete payment
-		completePayment();
+		completePayment()
 	}
 }
 
 // Use numpad composable for keypad input handling with keyboard support
-const { numpadDisplay, numpadValue, numpadInput, numpadBackspace, numpadClear, setNumpadValue } =
-	usePaymentNumpad({
-		isEnabled: computed(() => props.modelValue), // Only enabled when dialog is open
-		onEnter: handleNumpadEnter,
-	});
+const {
+	numpadDisplay,
+	numpadValue,
+	numpadInput,
+	numpadBackspace,
+	numpadClear,
+	setNumpadValue,
+} = usePaymentNumpad({
+	isEnabled: computed(() => props.modelValue), // Only enabled when dialog is open
+	onEnter: handleNumpadEnter,
+})
 
 // Mobile custom amount state
-const mobileCustomAmount = ref("");
+const mobileCustomAmount = ref("")
 
 function addMobileCustomPayment() {
-	const amount = Number.parseFloat(mobileCustomAmount.value);
+	const amount = Number.parseFloat(mobileCustomAmount.value)
 	if (amount > 0 && lastSelectedMethod.value) {
-		addCustomPayment(lastSelectedMethod.value, amount);
-		mobileCustomAmount.value = "";
+		addCustomPayment(lastSelectedMethod.value, amount)
+		mobileCustomAmount.value = ""
 	}
 }
 
 function numpadAddPayment() {
 	if (numpadValue.value > 0 && lastSelectedMethod.value) {
-		addCustomPayment(lastSelectedMethod.value, numpadValue.value);
-		numpadClear();
+		addCustomPayment(lastSelectedMethod.value, numpadValue.value)
+		numpadClear()
 	}
 }
 
 // Additional discount state
-const localAdditionalDiscount = ref(0);
+const localAdditionalDiscount = ref(0)
 // Initialize discount type from settings (default to percentage if enabled, otherwise amount)
-const additionalDiscountType = ref(settingsStore.usePercentageDiscount ? "percentage" : "amount");
+const additionalDiscountType = ref(
+	settingsStore.usePercentageDiscount ? "percentage" : "amount",
+)
 
 const paymentMethodsResource = createResource({
 	url: "pos_next.api.pos_profile.get_payment_methods",
 	makeParams() {
 		return {
 			pos_profile: props.posProfile,
-		};
+		}
 	},
 	auto: false,
 	onSuccess(data) {
-		paymentMethods.value = data?.message || data || [];
+		paymentMethods.value = data?.message || data || []
 		// Set first method as last selected for quick amounts
 		if (paymentMethods.value.length > 0) {
-			const defaultMethod = paymentMethods.value.find((m) => m.default);
-			lastSelectedMethod.value = defaultMethod || paymentMethods.value[0];
+			const defaultMethod = paymentMethods.value.find((m) => m.default)
+			lastSelectedMethod.value = defaultMethod || paymentMethods.value[0]
 		}
 		// Identify wallet payment methods
-		identifyWalletPaymentMethods();
+		identifyWalletPaymentMethods()
 	},
-});
+})
 
 // Receivable accounts for "Pay on Receivable Account" (empty unless credit sales enabled)
 const receivableAccountsResource = createResource({
@@ -2601,86 +2637,92 @@ const receivableAccountsResource = createResource({
 	makeParams() {
 		return {
 			pos_profile: props.posProfile,
-		};
+		}
 	},
 	auto: false,
 	onSuccess(data) {
-		receivableAccounts.value = data?.message || data || [];
+		receivableAccounts.value = data?.message || data || []
 	},
-});
+})
 
 const customerCreditResource = createResource({
 	url: "pos_next.api.credit_sales.get_available_credit",
 	makeParams() {
-		const customerName = props.customer?.name || props.customer;
-		log.debug("[PaymentDialog] Fetching credit for customer:", customerName);
+		const customerName = props.customer?.name || props.customer
+		log.debug("[PaymentDialog] Fetching credit for customer:", customerName)
 		return {
 			customer: customerName,
 			company: props.company,
 			pos_profile: props.posProfile,
-		};
+		}
 	},
 	auto: false,
 	onSuccess(data) {
-		log.debug("[PaymentDialog] Customer credit loaded:", data);
-		customerCredit.value = data || [];
+		log.debug("[PaymentDialog] Customer credit loaded:", data)
+		customerCredit.value = data || []
 		// Note: loadingCredit is managed by customerBalanceResource since it provides the net_balance for UI
-		log.debug("[PaymentDialog] Total available credit:", totalAvailableCredit.value);
+		log.debug(
+			"[PaymentDialog] Total available credit:",
+			totalAvailableCredit.value,
+		)
 	},
 	onError(error) {
-		log.error("[PaymentDialog] Error loading customer credit:", error);
-		customerCredit.value = [];
+		log.error("[PaymentDialog] Error loading customer credit:", error)
+		customerCredit.value = []
 		// Note: loadingCredit is managed by customerBalanceResource since it provides the net_balance for UI
 	},
-});
+})
 
 const customerBalanceResource = createResource({
 	url: "pos_next.api.credit_sales.get_customer_balance",
 	makeParams() {
-		const customerName = props.customer?.name || props.customer;
-		log.debug("[PaymentDialog] Fetching balance for customer:", customerName);
+		const customerName = props.customer?.name || props.customer
+		log.debug("[PaymentDialog] Fetching balance for customer:", customerName)
 		return {
 			customer: customerName,
 			company: props.company,
-		};
+		}
 	},
 	auto: false,
 	onSuccess(data) {
-		log.debug("[PaymentDialog] Customer balance loaded:", data);
+		log.debug("[PaymentDialog] Customer balance loaded:", data)
 		customerBalance.value = data || {
 			total_outstanding: 0,
 			total_credit: 0,
 			net_balance: 0,
-		};
-		log.debug("[PaymentDialog] Net balance:", customerBalance.value.net_balance);
-		loadingCredit.value = false;
+		}
+		log.debug("[PaymentDialog] Net balance:", customerBalance.value.net_balance)
+		loadingCredit.value = false
 	},
 	onError(error) {
-		log.error("[PaymentDialog] Error loading customer balance:", error);
+		log.error("[PaymentDialog] Error loading customer balance:", error)
 		customerBalance.value = {
 			total_outstanding: 0,
 			total_credit: 0,
 			net_balance: 0,
-		};
-		loadingCredit.value = false;
+		}
+		loadingCredit.value = false
 	},
-});
+})
 
 // Wallet resource
 const walletInfoResource = createResource({
 	url: "pos_next.api.wallet.get_wallet_info",
 	makeParams() {
-		const customerName = props.customer?.name || props.customer;
-		log.debug("[PaymentDialog] Fetching wallet info for customer:", customerName);
+		const customerName = props.customer?.name || props.customer
+		log.debug(
+			"[PaymentDialog] Fetching wallet info for customer:",
+			customerName,
+		)
 		return {
 			customer: customerName,
 			company: props.company,
 			pos_profile: props.posProfile,
-		};
+		}
 	},
 	auto: false,
 	onSuccess(data) {
-		log.debug("[PaymentDialog] Wallet info loaded:", data);
+		log.debug("[PaymentDialog] Wallet info loaded:", data)
 		walletInfo.value = data || {
 			wallet_enabled: false,
 			wallet_exists: false,
@@ -2688,196 +2730,209 @@ const walletInfoResource = createResource({
 			wallet_name: null,
 			balance_points: 0,
 			magento_loyalty: false,
-		};
-		loadingWallet.value = false;
+		}
+		loadingWallet.value = false
 	},
 	onError(error) {
-		log.error("[PaymentDialog] Error loading wallet info:", error);
+		log.error("[PaymentDialog] Error loading wallet info:", error)
 		walletInfo.value = {
 			wallet_enabled: false,
 			wallet_exists: false,
 			wallet_balance: 0,
 			wallet_name: null,
-		};
-		loadingWallet.value = false;
+		}
+		loadingWallet.value = false
 	},
-});
+})
 
 // Identify which payment methods are wallet payments (batch query)
 async function identifyWalletPaymentMethods() {
-	walletPaymentMethods.value = new Set();
+	walletPaymentMethods.value = new Set()
 
-	if (paymentMethods.value.length === 0) return;
+	if (paymentMethods.value.length === 0) return
 
 	try {
 		// Single batch API call instead of N individual calls
-		const methodNames = paymentMethods.value.map((m) => m.mode_of_payment);
-		const result = await call("pos_next.api.pos_profile.get_wallet_payment_flags", {
-			methods: methodNames,
-		});
+		const methodNames = paymentMethods.value.map((m) => m.mode_of_payment)
+		const result = await call(
+			"pos_next.api.pos_profile.get_wallet_payment_flags",
+			{
+				methods: methodNames,
+			},
+		)
 
 		if (result) {
 			for (const [methodName, isWallet] of Object.entries(result)) {
 				if (isWallet) {
-					walletPaymentMethods.value.add(methodName);
-					log.debug("[PaymentDialog] Wallet payment method identified:", methodName);
+					walletPaymentMethods.value.add(methodName)
+					log.debug(
+						"[PaymentDialog] Wallet payment method identified:",
+						methodName,
+					)
 				}
 			}
 		}
 	} catch (error) {
-		log.error("[PaymentDialog] Error checking wallet payment methods:", error);
+		log.error("[PaymentDialog] Error checking wallet payment methods:", error)
 	}
 }
 
 // Check if a payment method is a wallet payment
 function isWalletPaymentMethod(methodName) {
-	return walletPaymentMethods.value.has(methodName);
+	return walletPaymentMethods.value.has(methodName)
 }
 
 // Check if a payment method is a cash payment (allows overpayment/change)
 function isCashPaymentMethod(method) {
-	if (!method) return false;
+	if (!method) return false
 	// Check by account_type first (most reliable - from linked Account)
-	const accountType = (method.account_type || "").toLowerCase();
-	if (accountType === "cash") return true;
+	const accountType = (method.account_type || "").toLowerCase()
+	if (accountType === "cash") return true
 	// Fallback to Mode of Payment type
-	const type = (method.type || "").toLowerCase();
-	if (type === "cash") return true;
+	const type = (method.type || "").toLowerCase()
+	if (type === "cash") return true
 	// Check by mode_of_payment name as fallback
-	const name = (method.mode_of_payment || "").toLowerCase();
-	return name.includes("cash") || name.includes("نقد") || name.includes("نقدي");
+	const name = (method.mode_of_payment || "").toLowerCase()
+	return name.includes("cash") || name.includes("نقد") || name.includes("نقدي")
 }
 
 // Check if a payment method posts to a Receivable account (requires customer)
 function isReceivablePaymentMethod(method) {
-	if (!method) return false;
-	return (method.account_type || "").toLowerCase() === "receivable";
+	if (!method) return false
+	return (method.account_type || "").toLowerCase() === "receivable"
 }
 
 function getCustomerName() {
-	if (!props.customer) return "";
-	if (typeof props.customer === "string") return props.customer;
-	return props.customer?.name || props.customer?.customer_name || "";
+	if (!props.customer) return ""
+	if (typeof props.customer === "string") return props.customer
+	return props.customer?.name || props.customer?.customer_name || ""
 }
 
 const requiresCustomerForPayment = computed(() => {
-	if (selectedReceivableAccount.value) return true;
+	if (selectedReceivableAccount.value) return true
 	return paymentEntries.value.some((entry) => {
 		const method = paymentMethods.value.find(
-			(m) => m.mode_of_payment === entry.mode_of_payment
-		);
-		return isReceivablePaymentMethod(method);
-	});
-});
+			(m) => m.mode_of_payment === entry.mode_of_payment,
+		)
+		return isReceivablePaymentMethod(method)
+	})
+})
 
-const hasCustomerForPayment = computed(() => !!getCustomerName());
+const hasCustomerForPayment = computed(() => !!getCustomerName())
 
 // Get available wallet balance for payment (considering already added wallet payments)
 const availableWalletBalance = computed(() => {
 	const totalWalletPayments = paymentEntries.value
 		.filter((p) => isWalletPaymentMethod(p.mode_of_payment))
-		.reduce((sum, p) => sum + (p.amount || 0), 0);
-	return Math.max(0, walletInfo.value.wallet_balance - totalWalletPayments);
-});
+		.reduce((sum, p) => sum + (p.amount || 0), 0)
+	return Math.max(0, walletInfo.value.wallet_balance - totalWalletPayments)
+})
 
 // Filter payment methods - hide wallet methods when loyalty is not enabled
 const filteredPaymentMethods = computed(() => {
 	return paymentMethods.value.filter((method) => {
 		// If it's a wallet payment method, only show when loyalty/wallet is enabled
 		if (isWalletPaymentMethod(method.mode_of_payment)) {
-			return walletInfo.value.wallet_enabled;
+			return walletInfo.value.wallet_enabled
 		}
-		return true;
-	});
-});
+		return true
+	})
+})
 
 // Sales Persons state
-const salesPersons = ref([]);
-const selectedSalesPersons = ref([]);
-const salesPersonSearch = ref("");
-const loadingSalesPersons = ref(false);
-const salesPersonDropdownOpen = ref(false);
-const salesPersonDropdownRef = ref(null);
+const salesPersons = ref([])
+const selectedSalesPersons = ref([])
+const salesPersonSearch = ref("")
+const loadingSalesPersons = ref(false)
+const salesPersonDropdownOpen = ref(false)
+const salesPersonDropdownRef = ref(null)
 
 const salesPersonsResource = createResource({
 	url: "pos_next.api.pos_profile.get_sales_persons",
 	makeParams() {
 		return {
 			pos_profile: props.posProfile,
-		};
+		}
 	},
 	auto: false,
 	onSuccess(data) {
-		log.debug("[PaymentDialog] Sales persons loaded:", data);
-		const persons = data?.message || data || [];
-		salesPersons.value = persons;
-		loadingSalesPersons.value = false;
+		log.debug("[PaymentDialog] Sales persons loaded:", data)
+		const persons = data?.message || data || []
+		salesPersons.value = persons
+		loadingSalesPersons.value = false
 		// Cache for offline use
 		if (persons.length > 0 && props.posProfile) {
 			const personsWithProfile = persons.map((p) => ({
 				...p,
 				pos_profile: props.posProfile,
-			}));
-			offlineWorker.cacheSalesPersons(personsWithProfile).catch(() => {});
+			}))
+			offlineWorker.cacheSalesPersons(personsWithProfile).catch(() => {})
 		}
 	},
 	onError(error) {
-		log.error("[PaymentDialog] Error loading sales persons:", error);
-		salesPersons.value = [];
-		loadingSalesPersons.value = false;
+		log.error("[PaymentDialog] Error loading sales persons:", error)
+		salesPersons.value = []
+		loadingSalesPersons.value = false
 	},
-});
+})
 
 // Computed: Available sales persons (exclude already selected, filter by search)
 const availableSalesPersons = computed(() => {
-	const selectedIds = selectedSalesPersons.value.map((p) => p.sales_person);
-	const searchLower = (salesPersonSearch.value || "").toLowerCase();
+	const selectedIds = selectedSalesPersons.value.map((p) => p.sales_person)
+	const searchLower = (salesPersonSearch.value || "").toLowerCase()
 
 	return salesPersons.value
 		.filter((person) => {
 			// Exclude already selected
 			if (selectedIds.includes(person.name)) {
-				return false;
+				return false
 			}
 			// Filter by search term if provided
 			if (searchLower) {
-				const name = (person.sales_person_name || person.name || "").toLowerCase();
-				return name.includes(searchLower);
+				const name = (
+					person.sales_person_name ||
+					person.name ||
+					""
+				).toLowerCase()
+				return name.includes(searchLower)
 			}
-			return true;
+			return true
 		})
-		.slice(0, 10); // Limit to 10 results for performance
-});
+		.slice(0, 10) // Limit to 10 results for performance
+})
 
 // Computed: Total allocation percentage
 const totalSalesAllocation = computed(() => {
-	return selectedSalesPersons.value.reduce((sum, p) => sum + (p.allocated_percentage || 0), 0);
-});
+	return selectedSalesPersons.value.reduce(
+		(sum, p) => sum + (p.allocated_percentage || 0),
+		0,
+	)
+})
 
 // Computed: Validation - sales person is required when enabled and online,
 // unless every cart line already has an item-level sales person.
 const allItemsHaveSalesPerson = computed(() => {
-	const cartItems = (props.items || []).filter((item) => !item?.is_free_item);
-	return cartItems.length > 0 && cartItems.every((item) => item?.sales_person);
-});
+	const cartItems = (props.items || []).filter((item) => !item?.is_free_item)
+	return cartItems.length > 0 && cartItems.every((item) => item?.sales_person)
+})
 
 const isSalesPersonValid = computed(() => {
 	// If sales persons feature is disabled, always valid
 	if (!settingsStore.enableSalesPersons) {
-		return true;
+		return true
 	}
 	// Skip validation when offline — sales persons can't be fetched,
 	// don't block the sale. Team data is omitted from offline invoices.
 	if (props.isOffline) {
-		return true;
+		return true
 	}
 	// All lines covered by item-level SP → invoice-level SP not required
 	if (allItemsHaveSalesPerson.value) {
-		return true;
+		return true
 	}
 	// At least one sales person must be selected at invoice level
-	return selectedSalesPersons.value.length > 0;
-});
+	return selectedSalesPersons.value.length > 0
+})
 
 // Helper functions for sales persons
 function addSalesPerson(person) {
@@ -2890,10 +2945,10 @@ function addSalesPerson(person) {
 				allocated_percentage: 100,
 				commission_rate: person.commission_rate,
 			},
-		];
+		]
 		// Close dropdown after single selection
-		salesPersonSearch.value = "";
-		salesPersonDropdownOpen.value = false;
+		salesPersonSearch.value = ""
+		salesPersonDropdownOpen.value = false
 	} else {
 		// For Multiple mode, add to the list and redistribute evenly
 		selectedSalesPersons.value.push({
@@ -2901,171 +2956,183 @@ function addSalesPerson(person) {
 			sales_person_name: person.sales_person_name || person.name,
 			allocated_percentage: 0, // Will be recalculated
 			commission_rate: person.commission_rate,
-		});
+		})
 		// Redistribute commission evenly among all selected
-		redistributeCommission();
+		redistributeCommission()
 		// Keep dropdown open for multiple selection, just clear search
-		salesPersonSearch.value = "";
+		salesPersonSearch.value = ""
 		// Keep dropdown open so user can continue selecting
 	}
 }
 
 function removeSalesPerson(personName) {
-	const index = selectedSalesPersons.value.findIndex((p) => p.sales_person === personName);
+	const index = selectedSalesPersons.value.findIndex(
+		(p) => p.sales_person === personName,
+	)
 	if (index > -1) {
-		selectedSalesPersons.value.splice(index, 1);
+		selectedSalesPersons.value.splice(index, 1)
 		// Redistribute commission among remaining
 		if (selectedSalesPersons.value.length > 0) {
-			redistributeCommission();
+			redistributeCommission()
 		}
 	}
 }
 
 function clearSalesPersons() {
-	selectedSalesPersons.value = [];
-	salesPersonSearch.value = "";
+	selectedSalesPersons.value = []
+	salesPersonSearch.value = ""
 }
 
 // Force re-fetch sales persons — from server when online, from cache when offline
 async function refreshSalesPersons() {
-	if (loadingSalesPersons.value) return;
-	loadingSalesPersons.value = true;
+	if (loadingSalesPersons.value) return
+	loadingSalesPersons.value = true
 	if (props.isOffline) {
 		try {
-			const cached = await offlineWorker.getCachedSalesPersons(props.posProfile);
-			salesPersons.value = cached || [];
+			const cached = await offlineWorker.getCachedSalesPersons(props.posProfile)
+			salesPersons.value = cached || []
 		} catch {
-			salesPersons.value = [];
+			salesPersons.value = []
 		}
-		loadingSalesPersons.value = false;
+		loadingSalesPersons.value = false
 	} else {
-		salesPersonsResource.fetch();
+		salesPersonsResource.fetch()
 	}
 }
 
 // Auto-retry fetch when dropdown opens and list is empty
 function onSalesPersonFocus() {
-	salesPersonDropdownOpen.value = true;
+	salesPersonDropdownOpen.value = true
 	// If list is empty and not loading, re-fetch as a safety net
-	if (salesPersons.value.length === 0 && !loadingSalesPersons.value && props.posProfile) {
-		refreshSalesPersons();
+	if (
+		salesPersons.value.length === 0 &&
+		!loadingSalesPersons.value &&
+		props.posProfile
+	) {
+		refreshSalesPersons()
 	}
 }
 
 // Redistribute commission evenly among all selected sales persons
 function redistributeCommission() {
-	const count = selectedSalesPersons.value.length;
-	if (count === 0) return;
+	const count = selectedSalesPersons.value.length
+	if (count === 0) return
 
-	const evenShare = 100 / count;
+	const evenShare = 100 / count
 	selectedSalesPersons.value.forEach((person) => {
-		person.allocated_percentage = evenShare;
-	});
+		person.allocated_percentage = evenShare
+	})
 }
 
 // Handle blur event for dropdown
 function handleSalesPersonBlur() {
 	// Delay closing to allow click events on dropdown items
 	setTimeout(() => {
-		salesPersonDropdownOpen.value = false;
-	}, 150);
+		salesPersonDropdownOpen.value = false
+	}, 150)
 }
 
 // Load payment methods - from cache if offline, from server if online
 async function loadPaymentMethods() {
 	// Guard: Don't load if posProfile is not set or already loading
 	if (!props.posProfile) {
-		log.warn("PaymentDialog: Cannot load payment methods - posProfile is not set");
-		return;
+		log.warn(
+			"PaymentDialog: Cannot load payment methods - posProfile is not set",
+		)
+		return
 	}
 
 	// Skip if already loading or already loaded for this profile
 	if (loadingPaymentMethods.value) {
-		return;
+		return
 	}
 
-	loadingPaymentMethods.value = true;
+	loadingPaymentMethods.value = true
 
 	// Load from cache using worker
 	const loadCachedPaymentMethods = async () => {
-		const cached = await offlineWorker.getCachedPaymentMethods(props.posProfile);
+		const cached = await offlineWorker.getCachedPaymentMethods(props.posProfile)
 		if (cached && cached.length > 0) {
-			paymentMethods.value = cached;
-			const defaultMethod = paymentMethods.value.find((m) => m.default);
-			lastSelectedMethod.value = defaultMethod || paymentMethods.value[0];
+			paymentMethods.value = cached
+			const defaultMethod = paymentMethods.value.find((m) => m.default)
+			lastSelectedMethod.value = defaultMethod || paymentMethods.value[0]
 		}
-	};
+	}
 
 	try {
 		if (props.isOffline) {
-			await loadCachedPaymentMethods();
+			await loadCachedPaymentMethods()
 		} else {
 			// Load from server when online; a failed request (offline not detected yet,
 			// e.g. right after an offline start) falls back to the cache
-			await paymentMethodsResource.fetch().catch(loadCachedPaymentMethods);
+			await paymentMethodsResource.fetch().catch(loadCachedPaymentMethods)
 			// Receivable accounts for "Pay on Receivable Account" (online only)
-			receivableAccountsResource.fetch();
+			receivableAccountsResource.fetch()
 		}
 	} catch (error) {
-		log.error("Error loading payment methods:", error);
+		log.error("Error loading payment methods:", error)
 	} finally {
-		loadingPaymentMethods.value = false;
+		loadingPaymentMethods.value = false
 	}
 }
 
 // Currency symbol for display
-const currencySymbol = computed(() => getCurrencySymbol(props.currency));
+const currencySymbol = computed(() => getCurrencySymbol(props.currency))
 
 const totalPaid = computed(() => {
-	const sum = paymentEntries.value.reduce((sum, entry) => sum + (entry.amount || 0), 0);
-	return roundCurrency(sum);
-});
+	const sum = paymentEntries.value.reduce(
+		(sum, entry) => sum + (entry.amount || 0),
+		0,
+	)
+	return roundCurrency(sum)
+})
 
 // Customer credit payment is enabled if either:
 // - allowCreditSale is enabled (allows going into debt AND using credit)
 // - allowCustomerCreditPayment is enabled (only allows using positive credit)
 const customerCreditEnabled = computed(() => {
-	return props.allowCreditSale || props.allowCustomerCreditPayment;
-});
+	return props.allowCreditSale || props.allowCustomerCreditPayment
+})
 
 const totalAvailableCredit = computed(() => {
 	// Use net_balance: negative means customer has credit, positive means they owe
 	// Return negative of net_balance so positive = credit available, negative = outstanding
-	return roundCurrency(-customerBalance.value.net_balance);
-});
+	return roundCurrency(-customerBalance.value.net_balance)
+})
 
 // Remaining credit after deducting what's already been applied as payment
 const remainingAvailableCredit = computed(() => {
-	const usedCredit = getMethodTotal("Customer Credit");
-	const remaining = totalAvailableCredit.value - usedCredit;
-	return remaining > 0 ? roundCurrency(remaining) : 0;
-});
+	const usedCredit = getMethodTotal("Customer Credit")
+	const remaining = totalAvailableCredit.value - usedCredit
+	return remaining > 0 ? roundCurrency(remaining) : 0
+})
 
 // Calculate the actual discount amount based on type (percentage or fixed amount)
 const calculatedAdditionalDiscount = computed(() => {
 	if (additionalDiscountType.value === "percentage") {
-		return roundCurrency((props.subtotal * localAdditionalDiscount.value) / 100);
+		return roundCurrency((props.subtotal * localAdditionalDiscount.value) / 100)
 	}
-	return roundCurrency(localAdditionalDiscount.value);
-});
+	return roundCurrency(localAdditionalDiscount.value)
+})
 
 const ecf44TaxAdjustmentAmount = computed(() => {
-	if (dgiiEcfType.value !== "44" || dgiiEcf44TaxAdjustment.value !== "auto") return 0;
+	if (dgiiEcfType.value !== "44" || dgiiEcf44TaxAdjustment.value !== "auto")
+		return 0
 	return Math.max(
 		roundCurrency(props.subtotal - props.discountAmount - props.grandTotal),
-		0
-	);
-});
+		0,
+	)
+})
 
 const remainingAmount = computed(() => {
-	const remaining = roundCurrency(props.grandTotal) - totalPaid.value;
-	return remaining > 0 ? roundCurrency(remaining) : 0;
-});
+	const remaining = roundCurrency(props.grandTotal) - totalPaid.value
+	return remaining > 0 ? roundCurrency(remaining) : 0
+})
 
 const changeAmount = computed(() => {
-	const change = totalPaid.value - roundCurrency(props.grandTotal);
-	return change > 0 ? roundCurrency(change) : 0;
-});
+	const change = totalPaid.value - roundCurrency(props.grandTotal)
+	return change > 0 ? roundCurrency(change) : 0
+})
 
 // ===========================================
 // Write-Off Logic
@@ -3085,99 +3152,99 @@ const canWriteOff = computed(() => {
 		remainingAmount.value > 0 &&
 		remainingAmount.value <= props.writeOffLimit &&
 		paymentEntries.value.length > 0
-	);
-});
+	)
+})
 
 // State to track if user wants to write off
-const applyWriteOff = ref(false);
+const applyWriteOff = ref(false)
 
 // Slide track ref for write-off slider
-const slideTrack = ref(null);
+const slideTrack = ref(null)
 
 // Slide position (0-100%)
-const slidePosition = ref(0);
-const isDragging = ref(false);
+const slidePosition = ref(0)
+const isDragging = ref(false)
 
 // Watch applyWriteOff to sync with slidePosition
 watch(applyWriteOff, (newVal) => {
 	if (!isDragging.value) {
-		slidePosition.value = newVal ? 100 : 0;
+		slidePosition.value = newVal ? 100 : 0
 	}
-});
+})
 
 // Smooth slide to activate write-off
 const startSlide = (e) => {
-	e.preventDefault();
-	const track = slideTrack.value;
-	if (!track) return;
+	e.preventDefault()
+	const track = slideTrack.value
+	if (!track) return
 
-	isDragging.value = true;
-	const rect = track.getBoundingClientRect();
-	const trackWidth = rect.width;
-	const handleWidth = 48; // w-12 = 3rem = 48px
+	isDragging.value = true
+	const rect = track.getBoundingClientRect()
+	const trackWidth = rect.width
+	const handleWidth = 48 // w-12 = 3rem = 48px
 
 	const getX = (event) => {
 		if (event.touches && event.touches.length > 0) {
-			return event.touches[0].clientX - rect.left;
+			return event.touches[0].clientX - rect.left
 		}
-		return event.clientX - rect.left;
-	};
+		return event.clientX - rect.left
+	}
 
-	const startX = getX(e);
-	const startPosition = slidePosition.value;
+	const startX = getX(e)
+	const startPosition = slidePosition.value
 
 	const onMove = (event) => {
-		event.preventDefault();
+		event.preventDefault()
 		const currentX = event.touches
 			? event.touches[0].clientX - rect.left
-			: event.clientX - rect.left;
-		const deltaX = currentX - startX;
-		const deltaPercent = (deltaX / (trackWidth - handleWidth)) * 100;
+			: event.clientX - rect.left
+		const deltaX = currentX - startX
+		const deltaPercent = (deltaX / (trackWidth - handleWidth)) * 100
 
-		let newPosition = startPosition + deltaPercent;
-		newPosition = Math.max(0, Math.min(100, newPosition));
-		slidePosition.value = newPosition;
-	};
+		let newPosition = startPosition + deltaPercent
+		newPosition = Math.max(0, Math.min(100, newPosition))
+		slidePosition.value = newPosition
+	}
 
 	const onEnd = () => {
-		isDragging.value = false;
+		isDragging.value = false
 
 		// Snap to activated or deactivated based on threshold
 		if (slidePosition.value > 40) {
-			slidePosition.value = 100;
-			applyWriteOff.value = true;
+			slidePosition.value = 100
+			applyWriteOff.value = true
 		} else {
-			slidePosition.value = 0;
-			applyWriteOff.value = false;
+			slidePosition.value = 0
+			applyWriteOff.value = false
 		}
 
-		document.removeEventListener("mousemove", onMove);
-		document.removeEventListener("mouseup", onEnd);
-		document.removeEventListener("touchmove", onMove);
-		document.removeEventListener("touchend", onEnd);
-	};
+		document.removeEventListener("mousemove", onMove)
+		document.removeEventListener("mouseup", onEnd)
+		document.removeEventListener("touchmove", onMove)
+		document.removeEventListener("touchend", onEnd)
+	}
 
-	document.addEventListener("mousemove", onMove);
-	document.addEventListener("mouseup", onEnd);
-	document.addEventListener("touchmove", onMove, { passive: false });
-	document.addEventListener("touchend", onEnd);
-};
+	document.addEventListener("mousemove", onMove)
+	document.addEventListener("mouseup", onEnd)
+	document.addEventListener("touchmove", onMove, { passive: false })
+	document.addEventListener("touchend", onEnd)
+}
 
 // The amount to be written off (0 if not applying write-off)
 const writeOffAmount = computed(() => {
 	if (canWriteOff.value && applyWriteOff.value) {
-		return remainingAmount.value;
+		return remainingAmount.value
 	}
-	return 0;
-});
+	return 0
+})
 
 // Effective remaining amount after write-off
 const effectiveRemainingAmount = computed(() => {
 	if (applyWriteOff.value && canWriteOff.value) {
-		return 0;
+		return 0
 	}
-	return remainingAmount.value;
-});
+	return remainingAmount.value
+})
 
 // ===========================================
 // Exact Amount Validation Logic
@@ -3191,111 +3258,116 @@ const effectiveRemainingAmount = computed(() => {
 // Note: Backend validation in POS Settings already prevents enabling use_exact_amount
 // together with allow_credit_sale or allow_partial_payment
 const isExactAmountModeActive = computed(() => {
-	return settingsStore.useExactAmount;
-});
+	return settingsStore.useExactAmount
+})
 
 // Check if payment entries contain any cash payments
 const hasCashPayment = computed(() => {
 	return paymentEntries.value.some((entry) => {
 		const method = paymentMethods.value.find(
-			(m) => m.mode_of_payment === entry.mode_of_payment
-		);
-		return isCashPaymentMethod(method);
-	});
-});
+			(m) => m.mode_of_payment === entry.mode_of_payment,
+		)
+		return isCashPaymentMethod(method)
+	})
+})
 
 // Check if payment entries contain any non-cash payments
 const hasNonCashPayment = computed(() => {
 	return paymentEntries.value.some((entry) => {
 		const method = paymentMethods.value.find(
-			(m) => m.mode_of_payment === entry.mode_of_payment
-		);
-		return method && !isCashPaymentMethod(method) && !entry.is_customer_credit;
-	});
-});
+			(m) => m.mode_of_payment === entry.mode_of_payment,
+		)
+		return method && !isCashPaymentMethod(method) && !entry.is_customer_credit
+	})
+})
 
 // Check if current payment scenario allows overpayment (change)
 const allowsOverpayment = computed(() => {
 	// If exact amount mode is not active, allow overpayment
-	if (!isExactAmountModeActive.value) return true;
+	if (!isExactAmountModeActive.value) return true
 
 	// If no payments yet, default to allowing overpayment
-	if (paymentEntries.value.length === 0) return true;
+	if (paymentEntries.value.length === 0) return true
 
 	// Cash only: allows overpayment
-	if (hasCashPayment.value && !hasNonCashPayment.value) return true;
+	if (hasCashPayment.value && !hasNonCashPayment.value) return true
 
 	// Non-cash or mixed: no overpayment allowed
-	return false;
-});
+	return false
+})
 
 // Check if current payment is valid according to exact amount rules
 const isExactAmountValid = computed(() => {
-	if (!isExactAmountModeActive.value) return true;
+	if (!isExactAmountModeActive.value) return true
 
 	// If no payments, it's valid (nothing to validate yet)
-	if (paymentEntries.value.length === 0) return true;
+	if (paymentEntries.value.length === 0) return true
 
 	// Cash only: always valid (allows overpayment)
-	if (hasCashPayment.value && !hasNonCashPayment.value) return true;
+	if (hasCashPayment.value && !hasNonCashPayment.value) return true
 
 	// Non-cash or mixed: total paid must not exceed grand total
-	return totalPaid.value <= roundCurrency(props.grandTotal);
-});
+	return totalPaid.value <= roundCurrency(props.grandTotal)
+})
 
 const canComplete = computed(() => {
 	// Check sales person validation first (mandatory when enabled)
 	if (!isSalesPersonValid.value) {
-		return false;
+		return false
 	}
 
 	// Receivable payment modes require a customer on the invoice
 	if (requiresCustomerForPayment.value && !hasCustomerForPayment.value) {
-		return false;
+		return false
 	}
 
 	// Check exact amount validation
 	if (!isExactAmountValid.value) {
-		return false;
+		return false
 	}
 
 	// "Pay on Receivable Account": the chosen account holds the unpaid balance
 	if (selectedReceivableAccount.value && props.allowCreditSale) {
-		return totalPaid.value <= roundCurrency(props.grandTotal) + 0.01;
+		return totalPaid.value <= roundCurrency(props.grandTotal) + 0.01
 	}
 
 	// If partial payment is allowed, can complete with any amount > 0
 	if (props.allowPartialPayment) {
-		return totalPaid.value > 0 && paymentEntries.value.length > 0;
+		return totalPaid.value > 0 && paymentEntries.value.length > 0
 	}
 
 	// If write-off is applied and covers the remaining amount, can complete
 	if (applyWriteOff.value && canWriteOff.value) {
-		return paymentEntries.value.length > 0;
+		return paymentEntries.value.length > 0
 	}
 
 	// Otherwise require full payment
-	return remainingAmount.value === 0 && paymentEntries.value.length > 0;
-});
+	return remainingAmount.value === 0 && paymentEntries.value.length > 0
+})
 
 const paymentButtonText = computed(() => {
 	// Show "Complete Payment" if fully paid or write-off covers remaining
-	if (remainingAmount.value === 0 || (applyWriteOff.value && canWriteOff.value)) {
-		return __("Complete Payment");
+	if (
+		remainingAmount.value === 0 ||
+		(applyWriteOff.value && canWriteOff.value)
+	) {
+		return __("Complete Payment")
 	}
 	if (props.allowPartialPayment && totalPaid.value > 0) {
-		return __("Partial Payment");
+		return __("Partial Payment")
 	}
-	return __("Complete Payment");
-});
+	return __("Complete Payment")
+})
 
 // Use quick amounts composable for smart amount suggestions
 // Cash methods show rounded/ceil amounts (physical denominations),
 // non-cash methods show the exact fractional amount
 const isLastMethodCash = computed(() => {
-	return !lastSelectedMethod.value || isCashPaymentMethod(lastSelectedMethod.value);
-});
-const { quickAmounts } = useQuickAmounts(remainingAmount, isLastMethodCash);
+	return (
+		!lastSelectedMethod.value || isCashPaymentMethod(lastSelectedMethod.value)
+	)
+})
+const { quickAmounts } = useQuickAmounts(remainingAmount, isLastMethodCash)
 
 // Whether a quick amount button should be disabled in exact-amount mode
 // Non-cash methods can only pay the exact remaining — no rounding allowed
@@ -3304,7 +3376,7 @@ function isQuickAmountDisabled(amount) {
 		isExactAmountModeActive.value &&
 		!isCashPaymentMethod(lastSelectedMethod.value) &&
 		amount !== roundCurrency(remainingAmount.value)
-	);
+	)
 }
 
 // Preload payment methods and sales persons when posProfile is set.
@@ -3318,70 +3390,80 @@ function isQuickAmountDisabled(amount) {
 watch(
 	() => [props.posProfile, settingsStore.enableSalesPersons],
 	([newProfile, salesPersonsEnabled]) => {
-		if (!newProfile) return;
+		if (!newProfile) return
 
 		// Payment methods have their own internal loading guard
-		loadPaymentMethods();
+		loadPaymentMethods()
 
 		// Fetch sales persons only when: feature is enabled, not already loaded, and not in-flight
-		if (salesPersonsEnabled && salesPersons.value.length === 0 && !loadingSalesPersons.value) {
-			refreshSalesPersons();
+		if (
+			salesPersonsEnabled &&
+			salesPersons.value.length === 0 &&
+			!loadingSalesPersons.value
+		) {
+			refreshSalesPersons()
 		}
 	},
-	{ immediate: true }
-);
+	{ immediate: true },
+)
 
 // Pre-fetch customer balance when customer changes (before dialog opens)
 // This ensures data is available immediately when dialog opens
 watch(
-	() => [props.customer, props.company, props.allowCreditSale, props.allowCustomerCreditPayment],
+	() => [
+		props.customer,
+		props.company,
+		props.allowCreditSale,
+		props.allowCustomerCreditPayment,
+	],
 	([customer, company, allowCreditSale, allowCustomerCreditPayment]) => {
-		const creditEnabled = allowCreditSale || allowCustomerCreditPayment;
+		const creditEnabled = allowCreditSale || allowCustomerCreditPayment
 		if (creditEnabled && customer && company) {
-			log.debug("[PaymentDialog] Pre-fetching customer balance for:", customer);
-			customerBalanceResource.fetch();
-			customerCreditResource.fetch();
+			log.debug("[PaymentDialog] Pre-fetching customer balance for:", customer)
+			customerBalanceResource.fetch()
+			customerCreditResource.fetch()
 		}
 	},
-	{ immediate: true }
-);
+	{ immediate: true },
+)
 
 watch(show, (newVal) => {
 	if (newVal) {
-		dgiiTaxId.value = "";
-		dgiiLookupResult.value = null;
-		dgiiEcfType.value = "32";
-		dgiiEcfConfig.value = null;
-		if (props.enableDgiiEcf && !isSalesOrder.value) loadDgiiEcfConfig();
+		dgiiTaxId.value = ""
+		dgiiLookupResult.value = null
+		dgiiEcfType.value = "32"
+		dgiiEcfConfig.value = null
+		if (props.enableDgiiEcf && !isSalesOrder.value) loadDgiiEcfConfig()
 		else {
-			dgiiEcfConfig.value = { enabled: false };
-			dgiiConfigLoaded.value = true;
+			dgiiEcfConfig.value = { enabled: false }
+			dgiiConfigLoaded.value = true
 		}
 
 		// Reset state when dialog opens (but NOT customerBalance - it's pre-fetched)
-		paymentEntries.value = [];
-		customAmount.value = "";
-		numpadClear();
-		mobileCustomAmount.value = "";
-		lastSelectedMethod.value = null;
-		selectedReceivableAccount.value = "";
-		customerCredit.value = [];
+		paymentEntries.value = []
+		customAmount.value = ""
+		numpadClear()
+		mobileCustomAmount.value = ""
+		lastSelectedMethod.value = null
+		selectedReceivableAccount.value = ""
+		customerCredit.value = []
 		// Refetch credit sources every time the dialog opens. The pre-fetch
 		// watcher only fires when customer/company changes, so reopening the
 		// dialog for the same customer would otherwise leave credit_details
 		// empty and break "Apply Customer Credit" with an allocation error.
 		// customerBalance is also refetched so the displayed balance reflects
 		// any redemptions made by other cashiers since the last open.
-		const creditEnabled = props.allowCreditSale || props.allowCustomerCreditPayment;
+		const creditEnabled =
+			props.allowCreditSale || props.allowCustomerCreditPayment
 		if (creditEnabled && props.customer && props.company) {
-			customerBalanceResource.fetch();
-			customerCreditResource.fetch();
+			customerBalanceResource.fetch()
+			customerCreditResource.fetch()
 		}
-		selectedSalesPersons.value = [];
-		salesPersonSearch.value = "";
-		applyWriteOff.value = false; // Reset write-off state
+		selectedSalesPersons.value = []
+		salesPersonSearch.value = ""
+		applyWriteOff.value = false // Reset write-off state
 		// Set default delivery date to today for Sales Orders
-		deliveryDate.value = isSalesOrder.value ? today : "";
+		deliveryDate.value = isSalesOrder.value ? today : ""
 
 		// Debug logging
 		log.debug("[PaymentDialog] Dialog opened with props:", {
@@ -3392,38 +3474,38 @@ watch(show, (newVal) => {
 			customer: props.customer,
 			company: props.company,
 			posProfile: props.posProfile,
-		});
+		})
 
 		// Set default payment method if already loaded
 		if (paymentMethods.value.length > 0 && !lastSelectedMethod.value) {
-			const defaultMethod = paymentMethods.value.find((m) => m.default);
-			lastSelectedMethod.value = defaultMethod || paymentMethods.value[0];
+			const defaultMethod = paymentMethods.value.find((m) => m.default)
+			lastSelectedMethod.value = defaultMethod || paymentMethods.value[0]
 		}
 
 		if (creditEnabled) {
 			log.debug(
 				"[PaymentDialog] Customer credit/balance refetch triggered, current balance:",
-				customerBalance.value
-			);
+				customerBalance.value,
+			)
 		}
 
 		// Load wallet info if customer is selected
 		if (props.customer && props.company) {
-			log.debug("[PaymentDialog] Loading wallet info...");
-			loadingWallet.value = true;
-			walletInfoResource.fetch();
+			log.debug("[PaymentDialog] Loading wallet info...")
+			loadingWallet.value = true
+			walletInfoResource.fetch()
 		} else {
 			walletInfo.value = {
 				wallet_enabled: false,
 				wallet_exists: false,
 				wallet_balance: 0,
 				wallet_name: null,
-			};
+			}
 		}
 	} else {
-		emit("update-ecf-tax-adjustment", null);
+		emit("update-ecf-tax-adjustment", null)
 	}
-});
+})
 
 // ===========================================
 // Payment Method Press Handler (Long Press Support)
@@ -3432,8 +3514,8 @@ watch(show, (newVal) => {
 
 // Select payment method (tap action)
 function selectPaymentMethod(method) {
-	lastSelectedMethod.value = method;
-	log.debug("[PaymentDialog] Selected payment method:", method.mode_of_payment);
+	lastSelectedMethod.value = method
+	log.debug("[PaymentDialog] Selected payment method:", method.mode_of_payment)
 }
 
 // "Pay on Receivable Account": choose the account that holds the unpaid balance (the
@@ -3441,13 +3523,14 @@ function selectPaymentMethod(method) {
 // grand_total minus the cash tendered. Tapping again clears it (back to default Debtors).
 function toggleReceivableAccount(acc) {
 	if (!hasCustomerForPayment.value) {
-		showWarning(__("Please select a customer before paying on account"));
-		return;
+		showWarning(__("Please select a customer before paying on account"))
+		return
 	}
-	selectedReceivableAccount.value = selectedReceivableAccount.value === acc.name ? "" : acc.name;
+	selectedReceivableAccount.value =
+		selectedReceivableAccount.value === acc.name ? "" : acc.name
 	// Drop the active payment-method highlight so only one option looks active at a time.
 	if (selectedReceivableAccount.value) {
-		lastSelectedMethod.value = null;
+		lastSelectedMethod.value = null
 	}
 }
 
@@ -3455,41 +3538,44 @@ function toggleReceivableAccount(acc) {
 function getDefaultNonWalletMethod() {
 	// First try to find the default method that's not a wallet payment
 	const defaultMethod = paymentMethods.value.find(
-		(m) => m.default && !isWalletPaymentMethod(m.mode_of_payment)
-	);
-	if (defaultMethod) return defaultMethod;
+		(m) => m.default && !isWalletPaymentMethod(m.mode_of_payment),
+	)
+	if (defaultMethod) return defaultMethod
 
 	// Otherwise, find any non-wallet method (preferably Cash)
 	const cashMethod = paymentMethods.value.find(
 		(m) =>
 			!isWalletPaymentMethod(m.mode_of_payment) &&
-			(m.mode_of_payment.toLowerCase().includes("cash") || m.type?.toLowerCase() === "cash")
-	);
-	if (cashMethod) return cashMethod;
+			(m.mode_of_payment.toLowerCase().includes("cash") ||
+				m.type?.toLowerCase() === "cash"),
+	)
+	if (cashMethod) return cashMethod
 
 	// Fall back to first non-wallet method
-	return paymentMethods.value.find((m) => !isWalletPaymentMethod(m.mode_of_payment));
+	return paymentMethods.value.find(
+		(m) => !isWalletPaymentMethod(m.mode_of_payment),
+	)
 }
 
 // Helper to switch to next payment method after partial wallet payment
 function switchToNextPaymentMethod(partialAmount) {
-	const nextMethod = getDefaultNonWalletMethod();
+	const nextMethod = getDefaultNonWalletMethod()
 	if (nextMethod) {
-		lastSelectedMethod.value = nextMethod;
+		lastSelectedMethod.value = nextMethod
 		// Pre-fill numpad with remaining amount for convenience
-		const newRemaining = roundCurrency(remainingAmount.value);
+		const newRemaining = roundCurrency(remainingAmount.value)
 		if (newRemaining > 0) {
-			setNumpadValue(newRemaining);
+			setNumpadValue(newRemaining)
 			// Also set mobile custom amount
-			mobileCustomAmount.value = newRemaining.toFixed(2);
+			mobileCustomAmount.value = newRemaining.toFixed(2)
 		}
 		showInfo(
 			__("Points applied: {0}. Please pay remaining {1} with {2}", [
 				formatCurrency(partialAmount),
 				formatCurrency(newRemaining),
 				__(nextMethod.mode_of_payment),
-			])
-		);
+			]),
+		)
 	}
 }
 
@@ -3498,46 +3584,49 @@ function switchToNextPaymentMethod(partialAmount) {
 function _upsertPaymentEntry(method, amt) {
 	if (isReceivablePaymentMethod(method) && !hasCustomerForPayment.value) {
 		showWarning(
-			__("Please select a customer before paying with {0}", [method.mode_of_payment])
-		);
-		return;
+			__("Please select a customer before paying with {0}", [
+				method.mode_of_payment,
+			]),
+		)
+		return
 	}
 
 	const existing = paymentEntries.value.find(
-		(e) => e.mode_of_payment === method.mode_of_payment && !e.is_customer_credit
-	);
+		(e) =>
+			e.mode_of_payment === method.mode_of_payment && !e.is_customer_credit,
+	)
 	if (existing) {
-		existing.amount = roundCurrency((existing.amount || 0) + amt);
+		existing.amount = roundCurrency((existing.amount || 0) + amt)
 	} else {
 		paymentEntries.value.push({
 			mode_of_payment: method.mode_of_payment,
 			amount: roundCurrency(amt),
 			type: method.type || __("Cash"),
 			is_wallet_payment: isWalletPaymentMethod(method.mode_of_payment),
-		});
+		})
 	}
 }
 
 // Quick add payment (long press action)
 function quickAddPayment(method) {
-	if (remainingAmount.value <= 0) return;
+	if (remainingAmount.value <= 0) return
 
-	lastSelectedMethod.value = method;
+	lastSelectedMethod.value = method
 
-	let amt = remainingAmount.value;
-	let isPartialWalletPayment = false;
+	let amt = remainingAmount.value
+	let isPartialWalletPayment = false
 
 	// Wallet payment validation: limit to available balance
 	if (isWalletPaymentMethod(method.mode_of_payment)) {
-		const walletAvailable = availableWalletBalance.value;
+		const walletAvailable = availableWalletBalance.value
 		if (walletAvailable <= 0) {
-			showWarning(__("No redeemable points available"));
-			return;
+			showWarning(__("No redeemable points available"))
+			return
 		}
 		if (amt > walletAvailable) {
 			// Limit payment to available redeemable points
-			amt = walletAvailable;
-			isPartialWalletPayment = true;
+			amt = walletAvailable
+			isPartialWalletPayment = true
 		}
 	}
 
@@ -3546,42 +3635,48 @@ function quickAddPayment(method) {
 		const currentNonCashTotal = paymentEntries.value
 			.filter((entry) => {
 				const m = paymentMethods.value.find(
-					(pm) => pm.mode_of_payment === entry.mode_of_payment
-				);
-				return m && !isCashPaymentMethod(m) && !entry.is_customer_credit;
+					(pm) => pm.mode_of_payment === entry.mode_of_payment,
+				)
+				return m && !isCashPaymentMethod(m) && !entry.is_customer_credit
 			})
-			.reduce((sum, entry) => sum + (entry.amount || 0), 0);
+			.reduce((sum, entry) => sum + (entry.amount || 0), 0)
 
-		const maxAllowed = roundCurrency(props.grandTotal) - currentNonCashTotal;
+		const maxAllowed = roundCurrency(props.grandTotal) - currentNonCashTotal
 
 		if (maxAllowed <= 0) {
-			showWarning(__("Cannot add more non-cash payments. Use cash for overpayment."));
-			return;
+			showWarning(
+				__("Cannot add more non-cash payments. Use cash for overpayment."),
+			)
+			return
 		}
 
 		// For quick add (long press), always use exact remaining amount
-		amt = maxAllowed;
+		amt = maxAllowed
 	}
 
 	// For mixed payments in exact amount mode, validate total doesn't exceed grand total
-	if (isExactAmountModeActive.value && hasNonCashPayment.value && isCashPaymentMethod(method)) {
-		const maxAllowed = roundCurrency(props.grandTotal) - totalPaid.value;
+	if (
+		isExactAmountModeActive.value &&
+		hasNonCashPayment.value &&
+		isCashPaymentMethod(method)
+	) {
+		const maxAllowed = roundCurrency(props.grandTotal) - totalPaid.value
 		if (maxAllowed <= 0) {
-			showInfo(__("Invoice fully paid. No additional payment needed."));
-			return;
+			showInfo(__("Invoice fully paid. No additional payment needed."))
+			return
 		}
 		// For quick add (long press), use exact remaining to complete payment
-		amt = maxAllowed;
+		amt = maxAllowed
 	}
 
-	_upsertPaymentEntry(method, roundCurrency(amt));
-	log.debug("[PaymentDialog] Long press payment added:", method.mode_of_payment);
+	_upsertPaymentEntry(method, roundCurrency(amt))
+	log.debug("[PaymentDialog] Long press payment added:", method.mode_of_payment)
 
 	// If this was a partial wallet payment, switch to another payment method
 	if (isPartialWalletPayment) {
 		nextTick(() => {
-			switchToNextPaymentMethod(amt);
-		});
+			switchToNextPaymentMethod(amt)
+		})
 	}
 }
 
@@ -3594,51 +3689,51 @@ const {
 	duration: 500,
 	onTap: selectPaymentMethod,
 	onLongPress: quickAddPayment,
-});
+})
 
 // Wrapper handlers to pass method to composable
 function onPaymentMethodDown(method, event) {
-	handlePointerDown(event, method);
+	handlePointerDown(event, method)
 }
 
 function onPaymentMethodUp(method) {
-	handlePointerUp(method);
+	handlePointerUp(method)
 }
 
 function onPaymentMethodCancel() {
-	handlePointerCancel();
+	handlePointerCancel()
 }
 
 // Overpayment confirmation via nested Radix Dialog (no Teleport / pointer-events hacks)
-const overpayConfirmVisible = ref(false);
-const overpayConfirmTitle = ref("");
-const overpayConfirmMessage = ref("");
-let overpayConfirmResolve = null;
+const overpayConfirmVisible = ref(false)
+const overpayConfirmTitle = ref("")
+const overpayConfirmMessage = ref("")
+let overpayConfirmResolve = null
 
 function showOverpayConfirm({ title, message }) {
 	return new Promise((resolve) => {
-		overpayConfirmTitle.value = title;
-		overpayConfirmMessage.value = message;
-		overpayConfirmResolve = resolve;
-		overpayConfirmVisible.value = true;
-	});
+		overpayConfirmTitle.value = title
+		overpayConfirmMessage.value = message
+		overpayConfirmResolve = resolve
+		overpayConfirmVisible.value = true
+	})
 }
 
 function resolveOverpayConfirm(result) {
-	const resolve = overpayConfirmResolve;
-	overpayConfirmResolve = null;
-	overpayConfirmVisible.value = false;
-	resolve?.(result);
+	const resolve = overpayConfirmResolve
+	overpayConfirmResolve = null
+	overpayConfirmVisible.value = false
+	resolve?.(result)
 }
 
 // Handle Radix closing the confirm dialog (escape key / outside click)
 watch(overpayConfirmVisible, (visible) => {
 	if (!visible && overpayConfirmResolve) {
-		const resolve = overpayConfirmResolve;
-		overpayConfirmResolve = null;
-		resolve(false);
+		const resolve = overpayConfirmResolve
+		overpayConfirmResolve = null
+		resolve(false)
 	}
-});
+})
 
 // Add custom amount for a method
 async function addCustomPayment(method, amount) {
@@ -3646,24 +3741,24 @@ async function addCustomPayment(method, amount) {
 		method: method.mode_of_payment,
 		amount: amount,
 		currentEntries: paymentEntries.value.length,
-	});
+	})
 
-	let amt = Number.parseFloat(amount);
-	if (!amt || amt <= 0) return;
+	let amt = Number.parseFloat(amount)
+	if (!amt || amt <= 0) return
 
-	let isPartialWalletPayment = false;
+	let isPartialWalletPayment = false
 
 	// Wallet payment validation: limit to available balance
 	if (isWalletPaymentMethod(method.mode_of_payment)) {
-		const walletAvailable = availableWalletBalance.value;
+		const walletAvailable = availableWalletBalance.value
 		if (walletAvailable <= 0) {
-			showWarning(__("No redeemable points available"));
-			return;
+			showWarning(__("No redeemable points available"))
+			return
 		}
 		if (amt > walletAvailable) {
 			// Limit payment to available redeemable points
-			amt = walletAvailable;
-			isPartialWalletPayment = true;
+			amt = walletAvailable
+			isPartialWalletPayment = true
 		}
 	}
 
@@ -3671,35 +3766,43 @@ async function addCustomPayment(method, amount) {
 	if (isExactAmountModeActive.value && !isCashPaymentMethod(method)) {
 		// Calculate the remaining amount after ALL existing payments (cash + non-cash)
 		// Non-cash payments in exact amount mode must equal the remaining balance exactly
-		const maxAllowed = roundCurrency(props.grandTotal - totalPaid.value);
+		const maxAllowed = roundCurrency(props.grandTotal - totalPaid.value)
 
 		if (maxAllowed <= 0) {
-			showWarning(__("Cannot add more non-cash payments. Use cash for overpayment."));
-			return;
+			showWarning(
+				__("Cannot add more non-cash payments. Use cash for overpayment."),
+			)
+			return
 		}
 
 		// Warn and reject if amount doesn't match exact remaining (use rounded comparison to avoid floating-point issues)
 		if (roundCurrency(amt) !== maxAllowed) {
 			showWarning(
-				__("Non-cash payment must equal {0} exactly", [formatCurrency(maxAllowed)])
-			);
-			return;
+				__("Non-cash payment must equal {0} exactly", [
+					formatCurrency(maxAllowed),
+				]),
+			)
+			return
 		}
 
 		// Use the maxAllowed value to ensure exact match
-		amt = maxAllowed;
+		amt = maxAllowed
 	}
 
 	// For mixed payments in exact amount mode, validate total doesn't exceed grand total
-	if (isExactAmountModeActive.value && hasNonCashPayment.value && isCashPaymentMethod(method)) {
-		const newTotal = totalPaid.value + amt;
+	if (
+		isExactAmountModeActive.value &&
+		hasNonCashPayment.value &&
+		isCashPaymentMethod(method)
+	) {
+		const newTotal = totalPaid.value + amt
 		if (newTotal > roundCurrency(props.grandTotal)) {
 			showWarning(
 				__("Mixed payment cannot exceed invoice total. Limit: {0}", [
 					formatCurrency(roundCurrency(props.grandTotal) - totalPaid.value),
-				])
-			);
-			return;
+				]),
+			)
+			return
 		}
 	}
 
@@ -3707,28 +3810,30 @@ async function addCustomPayment(method, amount) {
 	// This catches accidental double-adds (e.g., quick amount tap then numpad add)
 	// that would result in giving back excessive change.
 	if (allowsOverpayment.value && isCashPaymentMethod(method)) {
-		const grandTotal = roundCurrency(props.grandTotal);
-		const newTotal = roundCurrency(totalPaid.value + amt);
-		const overpay = newTotal - grandTotal;
+		const grandTotal = roundCurrency(props.grandTotal)
+		const newTotal = roundCurrency(totalPaid.value + amt)
+		const overpay = newTotal - grandTotal
 		if (grandTotal > 0 && overpay > 0 && overpay > grandTotal) {
 			const confirmed = await showOverpayConfirm({
 				title: __("Large Overpayment"),
-				message: __("Change due would be {0}. Continue?", [formatCurrency(overpay)]),
-			});
-			if (!confirmed) return;
+				message: __("Change due would be {0}. Continue?", [
+					formatCurrency(overpay),
+				]),
+			})
+			if (!confirmed) return
 		}
 	}
 
-	_upsertPaymentEntry(method, amt);
+	_upsertPaymentEntry(method, amt)
 
-	log.debug("[PaymentDialog] Payment added, new entries:", paymentEntries.value);
-	customAmount.value = "";
+	log.debug("[PaymentDialog] Payment added, new entries:", paymentEntries.value)
+	customAmount.value = ""
 
 	// If this was a partial wallet payment, switch to another payment method
 	if (isPartialWalletPayment) {
 		nextTick(() => {
-			switchToNextPaymentMethod(amt);
-		});
+			switchToNextPaymentMethod(amt)
+		})
 	}
 }
 
@@ -3738,12 +3843,15 @@ function applyCustomerCredit() {
 		totalCredit: totalAvailableCredit.value,
 		remainingAmount: remainingAmount.value,
 		currentEntries: paymentEntries.value.length,
-	});
+	})
 
-	if (remainingAmount.value === 0 || totalAvailableCredit.value === 0) return;
+	if (remainingAmount.value === 0 || totalAvailableCredit.value === 0) return
 
 	// Calculate how much credit to apply (min of remaining amount and available credit)
-	const creditToApply = Math.min(remainingAmount.value, totalAvailableCredit.value);
+	const creditToApply = Math.min(
+		remainingAmount.value,
+		totalAvailableCredit.value,
+	)
 
 	// Add credit as a payment entry
 	paymentEntries.value.push({
@@ -3755,9 +3863,12 @@ function applyCustomerCredit() {
 			...credit,
 			credit_to_redeem: 0, // Will be calculated on backend
 		})),
-	});
+	})
 
-	log.debug("[PaymentDialog] Existing credit applied, new entries:", paymentEntries.value);
+	log.debug(
+		"[PaymentDialog] Existing credit applied, new entries:",
+		paymentEntries.value,
+	)
 }
 
 // Add "Pay on Account" - Credit Sale (invoice with outstanding amount)
@@ -3767,42 +3878,42 @@ const exactCashMethod = computed(() =>
 	remainingAmount.value > 0 &&
 	!(applyWriteOff.value && canWriteOff.value)
 		? filteredPaymentMethods.value.find((m) => isCashPaymentMethod(m))
-		: null
-);
+		: null,
+)
 
 // Pay the remainder in cash, then complete (Enter)
 async function payExactCash() {
-	await addCustomPayment(exactCashMethod.value, remainingAmount.value);
-	await nextTick();
-	if (remainingAmount.value === 0 && canComplete.value) completePayment();
+	await addCustomPayment(exactCashMethod.value, remainingAmount.value)
+	await nextTick()
+	if (remainingAmount.value === 0 && canComplete.value) completePayment()
 }
 
 // Pay on account (credit sale) needs a second click within 4 seconds
-const creditConfirming = ref(false);
-let creditConfirmTimer = null;
+const creditConfirming = ref(false)
+let creditConfirmTimer = null
 
 function confirmCreditSale() {
 	if (!creditConfirming.value) {
-		creditConfirming.value = true;
+		creditConfirming.value = true
 		creditConfirmTimer = setTimeout(() => {
-			creditConfirming.value = false;
-		}, 4000);
-		return;
+			creditConfirming.value = false
+		}, 4000)
+		return
 	}
-	clearTimeout(creditConfirmTimer);
-	creditConfirming.value = false;
-	addCreditAccountPayment();
+	clearTimeout(creditConfirmTimer)
+	creditConfirming.value = false
+	addCreditAccountPayment()
 }
 
 /** Feather icon for a payment method, by account or Mode of Payment type */
 function paymentFeatherIcon(method) {
-	if (isCashPaymentMethod(method)) return "dollar-sign";
-	const type = (method?.type || "").toLowerCase();
+	if (isCashPaymentMethod(method)) return "dollar-sign"
+	const type = (method?.type || "").toLowerCase()
 	return type === "bank"
 		? "home"
 		: type === "phone" || type.includes("mobile")
-		? "smartphone"
-		: "credit-card";
+			? "smartphone"
+			: "credit-card"
 }
 
 async function addCreditAccountPayment() {
@@ -3812,14 +3923,14 @@ async function addCreditAccountPayment() {
 		remainingAmount: remainingAmount.value,
 		salesPersons: selectedSalesPersons.value,
 		isSalesPersonValid: isSalesPersonValid.value,
-	});
-	if (!(await validateDgiiBeforePayment())) return;
+	})
+	if (!(await validateDgiiBeforePayment())) return
 
 	// Same sales-person gate as Complete Payment — credit sales still need
 	// coverage when the feature is enabled (backend validates too).
 	if (!isSalesPersonValid.value) {
-		log.warn("[PaymentDialog] Cannot pay on account - sales person required");
-		return;
+		log.warn("[PaymentDialog] Cannot pay on account - sales person required")
+		return
 	}
 
 	// Close dialog and complete as credit sale (0 payment)
@@ -3832,21 +3943,22 @@ async function addCreditAccountPayment() {
 		is_credit_sale: true, // Mark as credit sale
 		paid_amount: 0,
 		outstanding_amount: props.grandTotal,
-		sales_team: selectedSalesPersons.value.length > 0 ? selectedSalesPersons.value : null,
+		sales_team:
+			selectedSalesPersons.value.length > 0 ? selectedSalesPersons.value : null,
 		delivery_date: isSalesOrder.value ? deliveryDate.value : null,
-	};
+	}
 
 	log.debug("[PaymentDialog] Emitting credit sale payment-completed:", {
 		dgii_ecf_type: paymentData.dgii_ecf_type,
 		has_verified_tax_id: Boolean(paymentData.dgii_customer_tax_id),
-	});
-	emit("payment-completed", paymentData);
-	show.value = false;
+	})
+	emit("payment-completed", paymentData)
+	show.value = false
 }
 
 function clearAll() {
-	paymentEntries.value = [];
-	customAmount.value = "";
+	paymentEntries.value = []
+	customAmount.value = ""
 }
 
 async function completePayment() {
@@ -3862,23 +3974,25 @@ async function completePayment() {
 			applyWriteOff: applyWriteOff.value,
 			writeOffAmount: writeOffAmount.value,
 		},
-	});
+	})
 
 	if (!canComplete.value) {
-		log.warn("[PaymentDialog] Cannot complete - validation failed");
-		return;
+		log.warn("[PaymentDialog] Cannot complete - validation failed")
+		return
 	}
-	if (!(await validateDgiiBeforePayment())) return;
+	if (!(await validateDgiiBeforePayment())) return
 
 	// "Pay on Receivable Account": the chosen account holds the unpaid balance (the invoice's
 	// debit_to). Tendered payments are real money; whatever is left (grand_total − tendered)
 	// stays outstanding on that account — it is NOT a payment row.
-	const receivableAccount = selectedReceivableAccount.value || null;
+	const receivableAccount = selectedReceivableAccount.value || null
 
 	// Partial when the tendered amount (plus write-off) doesn't cover the total.
-	const effectivePaid = totalPaid.value + writeOffAmount.value;
-	const isPartial = effectivePaid < props.grandTotal;
-	const outstanding = isPartial ? roundCurrency(props.grandTotal - effectivePaid) : 0;
+	const effectivePaid = totalPaid.value + writeOffAmount.value
+	const isPartial = effectivePaid < props.grandTotal
+	const outstanding = isPartial
+		? roundCurrency(props.grandTotal - effectivePaid)
+		: 0
 
 	const paymentData = {
 		...getDgiiPaymentData(),
@@ -3887,7 +4001,8 @@ async function completePayment() {
 		is_partial_payment: isPartial,
 		paid_amount: totalPaid.value,
 		outstanding_amount: outstanding,
-		sales_team: selectedSalesPersons.value.length > 0 ? selectedSalesPersons.value : null,
+		sales_team:
+			selectedSalesPersons.value.length > 0 ? selectedSalesPersons.value : null,
 		delivery_date: isSalesOrder.value ? deliveryDate.value : null,
 		// Write-off data
 		write_off_amount: writeOffAmount.value,
@@ -3897,33 +4012,33 @@ async function completePayment() {
 		// the allow_credit_sale gate).
 		receivable_account: receivableAccount,
 		is_credit_sale: !!receivableAccount && paymentEntries.value.length === 0,
-	};
+	}
 
 	log.debug("[PaymentDialog] Emitting payment-completed:", {
 		dgii_ecf_type: paymentData.dgii_ecf_type,
 		has_verified_tax_id: Boolean(paymentData.dgii_customer_tax_id),
-	});
+	})
 
-	emit("payment-completed", paymentData);
+	emit("payment-completed", paymentData)
 
-	show.value = false;
+	show.value = false
 }
 
 function formatCurrency(amount) {
-	return formatCurrencyUtil(Number.parseFloat(amount || 0), props.currency);
+	return formatCurrencyUtil(Number.parseFloat(amount || 0), props.currency)
 }
 
 // Get total amount for a specific payment method
 function getMethodTotal(methodName) {
 	return paymentEntries.value
 		.filter((entry) => entry.mode_of_payment === methodName)
-		.reduce((sum, entry) => sum + (entry.amount || 0), 0);
+		.reduce((sum, entry) => sum + (entry.amount || 0), 0)
 }
 
 // Additional discount handlers
 function handleAdditionalDiscountChange() {
-	let discountValue = localAdditionalDiscount.value;
-	let discountAmount = 0;
+	let discountValue = localAdditionalDiscount.value
+	let discountAmount = 0
 
 	// If percentage mode, calculate amount
 	if (additionalDiscountType.value === "percentage") {
@@ -3932,41 +4047,44 @@ function handleAdditionalDiscountChange() {
 			settingsStore.maxDiscountAllowed > 0 &&
 			discountValue > settingsStore.maxDiscountAllowed
 		) {
-			localAdditionalDiscount.value = settingsStore.maxDiscountAllowed;
-			discountValue = settingsStore.maxDiscountAllowed;
+			localAdditionalDiscount.value = settingsStore.maxDiscountAllowed
+			discountValue = settingsStore.maxDiscountAllowed
 			// Show warning toast
 			showWarning(
-				__("Maximum allowed discount is {0}%", [settingsStore.maxDiscountAllowed])
-			);
+				__("Maximum allowed discount is {0}%", [
+					settingsStore.maxDiscountAllowed,
+				]),
+			)
 		}
 
 		// Ensure percentage is between 0-100
 		if (discountValue > 100) {
-			localAdditionalDiscount.value = 100;
-			discountValue = 100;
+			localAdditionalDiscount.value = 100
+			discountValue = 100
 		}
 
 		// Convert percentage to amount
-		discountAmount = (props.subtotal * discountValue) / 100;
+		discountAmount = (props.subtotal * discountValue) / 100
 	} else {
 		// Amount mode
-		discountAmount = discountValue;
+		discountAmount = discountValue
 
 		// For amount mode, check if it exceeds percentage limit when converted
 		if (settingsStore.maxDiscountAllowed > 0 && props.subtotal > 0) {
-			const percentageEquivalent = (discountAmount / props.subtotal) * 100;
+			const percentageEquivalent = (discountAmount / props.subtotal) * 100
 			if (percentageEquivalent > settingsStore.maxDiscountAllowed) {
-				const maxAmount = (props.subtotal * settingsStore.maxDiscountAllowed) / 100;
-				localAdditionalDiscount.value = maxAmount;
-				discountAmount = maxAmount;
+				const maxAmount =
+					(props.subtotal * settingsStore.maxDiscountAllowed) / 100
+				localAdditionalDiscount.value = maxAmount
+				discountAmount = maxAmount
 				// Show warning toast
 				showWarning(
 					__("Maximum allowed discount is {0}% ({1} {2})", [
 						settingsStore.maxDiscountAllowed,
 						props.currency,
 						maxAmount.toFixed(2),
-					])
-				);
+					]),
+				)
 			}
 		}
 	}
@@ -3974,37 +4092,37 @@ function handleAdditionalDiscountChange() {
 	// Ensure discount doesn't exceed subtotal
 	if (discountAmount > props.subtotal) {
 		if (additionalDiscountType.value === "amount") {
-			localAdditionalDiscount.value = props.subtotal;
+			localAdditionalDiscount.value = props.subtotal
 		}
-		discountAmount = props.subtotal;
+		discountAmount = props.subtotal
 	}
 
 	// Ensure non-negative
 	if (discountAmount < 0) {
-		localAdditionalDiscount.value = 0;
-		discountAmount = 0;
+		localAdditionalDiscount.value = 0
+		discountAmount = 0
 	}
 
-	emit("update-additional-discount", discountAmount);
+	emit("update-additional-discount", discountAmount)
 }
 
 function handleAdditionalDiscountTypeChange() {
 	// Don't reset - preserve last value when toggling type
 	// Just recalculate to ensure it's within limits
-	handleAdditionalDiscountChange();
+	handleAdditionalDiscountChange()
 }
 
 function incrementDiscount() {
-	const step = additionalDiscountType.value === "percentage" ? 1 : 5;
-	localAdditionalDiscount.value = (localAdditionalDiscount.value || 0) + step;
-	handleAdditionalDiscountChange();
+	const step = additionalDiscountType.value === "percentage" ? 1 : 5
+	localAdditionalDiscount.value = (localAdditionalDiscount.value || 0) + step
+	handleAdditionalDiscountChange()
 }
 
 function decrementDiscount() {
-	const step = additionalDiscountType.value === "percentage" ? 1 : 5;
-	const newValue = (localAdditionalDiscount.value || 0) - step;
-	localAdditionalDiscount.value = newValue < 0 ? 0 : newValue;
-	handleAdditionalDiscountChange();
+	const step = additionalDiscountType.value === "percentage" ? 1 : 5
+	const newValue = (localAdditionalDiscount.value || 0) - step
+	localAdditionalDiscount.value = newValue < 0 ? 0 : newValue
+	handleAdditionalDiscountChange()
 }
 
 // Watch for dialog open to sync additional discount from parent
@@ -4013,8 +4131,8 @@ watch(
 	(isOpen) => {
 		if (isOpen) {
 			// Only sync when dialog opens, not continuously
-			localAdditionalDiscount.value = props.additionalDiscount || 0;
+			localAdditionalDiscount.value = props.additionalDiscount || 0
 		}
-	}
-);
+	},
+)
 </script>

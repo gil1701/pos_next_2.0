@@ -2,13 +2,49 @@
 # For license information, please see license.txt
 
 import frappe
+from frappe import _
 from frappe.model.document import Document
 from frappe.utils import cint, flt
+
+
+def _dgii_encf_installed():
+	return "dgii_encf" in frappe.get_installed_apps()
+
+
+def _is_global_ecf_enabled(company):
+	from pos_next.api.dgii import _is_global_ecf_enabled as is_enabled
+
+	return bool(is_enabled(company))
+
+
+def _validate_ecf_dependency(enabled, pos_profile=None, previous_enabled=0):
+	if not cint(enabled) or cint(previous_enabled):
+		return
+
+	if not _dgii_encf_installed():
+		frappe.throw(
+			_("Install and migrate dgii_encf before enabling electronic invoicing."),
+			title=_("dgii_encf Required"),
+		)
+
+	company = frappe.db.get_value("POS Profile", pos_profile, "company") if pos_profile else None
+	if not company or not _is_global_ecf_enabled(company):
+		frappe.throw(
+			_("Enable electronic invoicing in ECF Settings for this company's POS Profile before enabling it in POS Next."),
+			title=_("Electronic Invoicing Disabled"),
+		)
 
 
 class POSSettings(Document):
 	def validate(self):
 		"""Validate POS Settings"""
+		previous = self.get_doc_before_save()
+		_validate_ecf_dependency(
+			self.enable_electronic_invoicing,
+			self.pos_profile,
+			previous.get("enable_electronic_invoicing") if previous else 0,
+		)
+
 		# Guard against None values and validate discount percentage
 		max_discount = flt(self.max_discount_allowed)
 		if max_discount < 0 or max_discount > 100:
@@ -133,6 +169,7 @@ def create_default_settings(pos_profile):
 	doc = frappe.new_doc("POS Settings")
 	doc.pos_profile = pos_profile
 	doc.enabled = 1
+	doc.enable_electronic_invoicing = 0
 	doc.insert()
 
 	return doc.as_dict()
@@ -153,7 +190,6 @@ def update_pos_settings(pos_profile, settings):
 
 	if not has_access and not frappe.has_permission("POS Settings", "write"):
 		frappe.throw(_("You don't have permission to update this POS Profile"))
-
 	# Check if settings exist
 	existing = frappe.db.exists("POS Settings", {"pos_profile": pos_profile})
 
@@ -168,3 +204,34 @@ def update_pos_settings(pos_profile, settings):
 		doc.insert()
 
 	return doc.as_dict()
+
+
+@frappe.whitelist()
+def check_dgii_encf_installation(pos_profile):
+	"""Check whether the required e-CF integration app is installed on this site."""
+	if not pos_profile:
+		frappe.throw(_("POS Profile not found"))
+
+	has_access = frappe.db.exists(
+		"POS Profile User", {"parent": pos_profile, "user": frappe.session.user}
+	)
+	if not has_access and not frappe.has_permission("POS Settings", "write"):
+		frappe.throw(_("You don't have permission to verify the e-CF integration."))
+
+	installed = _dgii_encf_installed()
+	company = frappe.db.get_value("POS Profile", pos_profile, "company")
+	global_enabled = bool(installed and company and _is_global_ecf_enabled(company))
+	if not installed:
+		message = _("dgii_encf is not installed. Install and migrate it before enabling e-CF.")
+	elif global_enabled:
+		message = _("dgii_encf is installed and electronic invoicing is enabled for this company.")
+	else:
+		message = _("Electronic invoicing is disabled in ECF Settings for this company. Enable it there before enabling e-CF in POS Next.")
+
+	return {
+		"installed": installed,
+		"global_enabled": global_enabled,
+		"enabled": global_enabled,
+		"company": company,
+		"message": message,
+	}

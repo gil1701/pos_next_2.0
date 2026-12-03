@@ -16,6 +16,7 @@ from pos_next.diagnostics import log_lock_failure
 from pos_next.perf import StepTimer
 from pos_next.return_tax import build_item_tax_map as _build_item_tax_map
 from pos_next.return_tax import can_refund_itbis, is_itbis_tax_row
+from pos_next.api.dgii import is_pos_ecf_enabled
 
 # ==========================================
 # Constants for field names (avoid typos and enable refactoring)
@@ -987,6 +988,23 @@ def update_invoice(data):
 
 		pos_profile = data.get("pos_profile")
 		doctype = data.get("doctype", "Sales Invoice")
+		if doctype == "Sales Invoice" and not pos_profile and data.get("name"):
+			pos_profile = frappe.db.get_value("Sales Invoice", data["name"], "pos_profile")
+			if pos_profile:
+				data["pos_profile"] = pos_profile
+		company = data.get("company")
+		if doctype == "Sales Invoice" and not company and data.get("name"):
+			company = frappe.db.get_value("Sales Invoice", data["name"], "company")
+		ecf_enabled = doctype != "Sales Invoice" or is_pos_ecf_enabled(pos_profile, company=company)
+		if not ecf_enabled:
+			dgii_customer_tax_id = None
+			for fieldname in (
+				"dgii_ecf_type",
+				"dgii_encf",
+				"dgii_customer_tax_id",
+				"dgii_ecf44_tax_adjustment",
+			):
+				data.pop(fieldname, None)
 
 		# Ensure the document type is set
 		data.setdefault("doctype", doctype)
@@ -1000,6 +1018,11 @@ def update_invoice(data):
 			invoice_doc.update(data)
 		else:
 			invoice_doc = frappe.get_doc(data)
+
+		if doctype == "Sales Invoice" and not ecf_enabled:
+			from pos_next.api.dgii import apply_pos_ecf_fields
+
+			apply_pos_ecf_fields(invoice_doc)
 
 		timer.mark("build_doc")
 
@@ -1253,7 +1276,7 @@ def update_invoice(data):
 		# The save() below validates the same, unchanged items: let that validate skip
 		# its repeat of this pass (see CustomSalesInvoice.set_missing_values).
 		invoice_doc.flags.pos_missing_values_done = True
-		if doctype == "Sales Invoice":
+		if doctype == "Sales Invoice" and ecf_enabled:
 			from pos_next.ecf_tax import apply_ecf44_tax_exemption
 
 			apply_ecf44_tax_exemption(invoice_doc, data.get("dgii_ecf_type"))
@@ -1749,6 +1772,24 @@ def submit_invoice(invoice=None, data=None):
 
 	pos_profile = invoice.get("pos_profile")
 	doctype = invoice.get("doctype", "Sales Invoice")
+	if doctype == "Sales Invoice" and not pos_profile and invoice.get("name"):
+		pos_profile = frappe.db.get_value("Sales Invoice", invoice["name"], "pos_profile")
+		if pos_profile:
+			invoice["pos_profile"] = pos_profile
+	company = invoice.get("company") or data.get("company")
+	if doctype == "Sales Invoice" and not company and invoice.get("name"):
+		company = frappe.db.get_value("Sales Invoice", invoice["name"], "company")
+	ecf_enabled = doctype != "Sales Invoice" or is_pos_ecf_enabled(pos_profile, company=company)
+	if not ecf_enabled:
+		dgii_customer_tax_id = None
+		for payload in (invoice, data):
+			for fieldname in (
+				"dgii_ecf_type",
+				"dgii_encf",
+				"dgii_customer_tax_id",
+				"dgii_ecf44_tax_adjustment",
+			):
+				payload.pop(fieldname, None)
 
 	# Normalize pricing_rules before processing
 	standardize_pricing_rules(invoice.get("items"))

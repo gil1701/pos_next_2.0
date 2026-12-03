@@ -26,6 +26,7 @@ POS_SETTINGS_FIELDS = [
 	"allow_credit_sale",
 	"allow_customer_credit_payment",
 	"allow_return",
+	"enable_electronic_invoicing",
 	"allow_partial_payment",
 	"use_exact_amount",
 	"decimal_precision",
@@ -64,6 +65,7 @@ DEFAULT_POS_SETTINGS = {
 	"allow_credit_sale": 0,
 	"allow_customer_credit_payment": 0,
 	"allow_return": 0,
+	"enable_electronic_invoicing": 0,
 	"allow_write_off_change": 0,  # Derived from POS Profile
 	"allow_partial_payment": 0,
 	"use_exact_amount": 0,
@@ -102,6 +104,8 @@ def merge_pos_settings(row=None):
 	settings = DEFAULT_POS_SETTINGS.copy()
 	if row:
 		settings.update(row)
+	if settings.get("enable_electronic_invoicing") is None:
+		settings["enable_electronic_invoicing"] = 0
 	return settings
 
 

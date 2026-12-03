@@ -15,6 +15,11 @@ def make_fake_frappe():
 
 
 class TestEcfCreditNotes(unittest.TestCase):
+	def setUp(self):
+		self.pos_ecf_setting = patch.object(credit_notes, "is_pos_ecf_enabled", return_value=True)
+		self.pos_ecf_setting.start()
+		self.addCleanup(self.pos_ecf_setting.stop)
+
 	def test_return_against_e_cf_invoice_is_marked_as_type_34(self):
 		return_invoice = frappe._dict(
 			doctype="Sales Invoice", is_return=1, return_against="INV-001"

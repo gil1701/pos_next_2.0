@@ -27,6 +27,7 @@
   "allow_credit_sale",
   "allow_customer_credit_payment",
   "allow_return",
+  "enable_electronic_invoicing",
   "allow_partial_payment",
   "use_exact_amount",
   "enable_sales_persons",
@@ -359,6 +360,13 @@
    "fieldname": "return_validity_days",
    "fieldtype": "Int",
    "label": "Return Validity Days"
+  },
+  {
+   "default": "0",
+   "description": "Allow POS Next to issue new DGII electronic fiscal receipts and electronic credit notes. Existing issued documents and sequence usage are not changed when disabled.",
+   "fieldname": "enable_electronic_invoicing",
+   "fieldtype": "Check",
+   "label": "Enable Electronic Invoicing (DGII)"
   },
   {
    "default": "0",

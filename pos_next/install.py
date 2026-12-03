@@ -27,6 +27,7 @@ def after_install():
 	"""Hook that runs after app installation"""
 	try:
 		log_message("POS Next: Running post-install setup", level="info")
+		ensure_ecf_dependency_setting()
 		ensure_customer_dgii_fields()
 		ensure_dgii_registry_sync_defaults()
 
@@ -60,6 +61,7 @@ def after_install():
 def after_sync():
 	"""Apply POS permissions after Frappe has imported app fixtures."""
 	sync_permission_matrix()
+	ensure_ecf_dependency_setting()
 	frappe.clear_cache()
 
 
@@ -72,6 +74,7 @@ def after_migrate():
 		# during pre/post-model-sync.
 		reclaim_pos_settings_doctype(quiet=True)
 		sync_permission_matrix()
+		ensure_ecf_dependency_setting()
 		ensure_customer_dgii_fields()
 		ensure_dgii_registry_sync_defaults()
 		sync_print_formats()
@@ -94,6 +97,32 @@ def after_migrate():
 		frappe.log_error(title="POS Next Migration Error", message=frappe.get_traceback())
 		log_message(f"POS Next: Migration error - {e!s}", level="error")
 		raise
+
+
+def ensure_ecf_dependency_setting():
+	"""Pause e-CF on POS profiles when its required integration app is absent."""
+	if "dgii_encf" in frappe.get_installed_apps() or not frappe.db.table_exists("POS Settings"):
+		return 0
+
+	meta = frappe.get_meta("POS Settings")
+	if not meta.has_field("enable_electronic_invoicing"):
+		return 0
+
+	settings_names = frappe.get_all(
+		"POS Settings",
+		filters={"enable_electronic_invoicing": 1},
+		pluck="name",
+	)
+	for name in settings_names:
+		frappe.db.set_value(
+			"POS Settings", name, "enable_electronic_invoicing", 0, update_modified=False
+		)
+	if settings_names:
+		logger.info(
+			"POS Next paused electronic invoicing on %s POS profile(s): dgii_encf is not installed",
+			len(settings_names),
+		)
+	return len(settings_names)
 
 
 def ensure_dgii_registry_sync_defaults():
@@ -240,7 +269,6 @@ def _inject_receipt_ecf_details(
 		"item.qty",
 		"item.price_list_rate or item.rate",
 		"item.qty * (item.price_list_rate or item.rate)",
-		"item.discount_amount or 0",
 		"doc.grand_total",
 		"payment.amount",
 		"doc.paid_amount or 0",
@@ -254,16 +282,17 @@ def _inject_receipt_ecf_details(
 		else:
 			replacement = f'"{{:,.2f}}".format({format_amount(expression)})'
 		html = html.replace(original, replacement)
-	for original in (
-		'-{{ currency_symbol }} {{ "{:,.2f}".format(item.discount_amount or 0) }}',
+	item_discount_original = '-{{ currency_symbol }} {{ "{:,.2f}".format(item.discount_amount or 0) }}'
+	item_discount_total = "((item.discount_amount or 0)|abs) * ((item.qty or 0)|abs)"
+	item_discount_replacement = (
+		'{{ "" if _pos_next_credit_note else "-" }}{{ currency_symbol }} '
+		f'{{{{ "{{:,.2f}}".format({item_discount_total}) }}}}'
+	)
+	html = html.replace(item_discount_original, item_discount_replacement)
+	html = html.replace(
 		'-{{ currency_symbol }} {{ "{:,.2f}".format(doc.discount_amount|abs) }}',
-	):
-		html = html.replace(
-			original,
-			'{{ "" if _pos_next_credit_note else "-" }}{{ currency_symbol }} {{ "{:,.2f}".format(item.discount_amount or 0) }}'
-			if "item.discount_amount" in original
-			else '{{ "" if _pos_next_credit_note else "-" }}{{ currency_symbol }} {{ "{:,.2f}".format(doc.discount_amount|abs) }}',
-		)
+		'{{ "" if _pos_next_credit_note else "-" }}{{ currency_symbol }} {{ "{:,.2f}".format(doc.discount_amount|abs) }}',
+	)
 	html = html.replace(
 		"{%- if doc.change_amount > 0 -%}",
 		"{%- if doc.change_amount and (_pos_next_credit_note and doc.change_amount|abs > 0 "

@@ -18,6 +18,13 @@ MODIFICATION_CODE_FULL_ANNULMENT = "1 - Anula el NCF modificado (anulación tota
 DEFAULT_MODIFICATION_REASON = "Devolución de productos POS"
 
 
+def is_pos_ecf_enabled(pos_profile=None, company=None):
+	"""Resolve POS e-CF settings only when the credit-note hook needs them."""
+	from pos_next.api.dgii import is_pos_ecf_enabled as check_ecf_enabled
+
+	return check_ecf_enabled(pos_profile, company=company)
+
+
 def _is_empty_reference_quantity(value):
 	if value in (None, ""):
 		return True
@@ -62,6 +69,38 @@ def _ecf_app_available():
 	)
 
 
+def _clear_unissued_return_ecf_fields(doc):
+	"""Clear e-CF metadata only on a return that has not reserved a fiscal sequence."""
+	if cint(doc.get("docstatus") or 0) != 0:
+		return
+
+	if doc.get("name") and _get_invoice_ecf_document(doc.name):
+		frappe.throw(
+			_("This return already has an e-CF record; its fiscal sequence and history were preserved.")
+		)
+
+	for fieldname in (
+		"dgii_ecf_type",
+		"dgii_encf",
+		"dgii_modification_code",
+		"dgii_modification_reason",
+	):
+		setattr(doc, fieldname, None)
+
+
+def _is_return_ecf_disabled(doc):
+	pos_profile = doc.get("pos_profile")
+	company = doc.get("company")
+	if doc.get("return_against") and not pos_profile and not company:
+		original = frappe.db.get_value(
+			"Sales Invoice", doc.return_against, ["pos_profile", "company"], as_dict=True
+		)
+		if original:
+			pos_profile = pos_profile or original.pos_profile
+			company = company or original.company
+	return not is_pos_ecf_enabled(pos_profile, company=company)
+
+
 def _get_invoice_ecf_document(invoice_name):
 	if not _has_doctype("ECF Document"):
 		return None
@@ -88,6 +127,9 @@ def _get_invoice_ecf_document(invoice_name):
 def prepare_sales_invoice_credit_note(doc, method=None):
 	"""Mark returns against an e-CF invoice as electronic credit notes."""
 	if doc.doctype != "Sales Invoice" or not doc.get("is_return") or not doc.get("return_against"):
+		return
+	if _is_return_ecf_disabled(doc):
+		_clear_unissued_return_ecf_fields(doc)
 		return
 
 	original = frappe.get_cached_doc("Sales Invoice", doc.return_against)
@@ -116,6 +158,9 @@ def prepare_sales_invoice_credit_note(doc, method=None):
 def validate_sales_invoice_credit_note(doc, method=None):
 	"""Validate the original accepted e-CF, buyer, and type-34 sequence before posting."""
 	if doc.doctype != "Sales Invoice" or not doc.get("is_return") or not doc.get("return_against"):
+		return
+	if _is_return_ecf_disabled(doc):
+		_clear_unissued_return_ecf_fields(doc)
 		return
 	if str(doc.get("dgii_ecf_type") or "") != CREDIT_NOTE_ECF_TYPE:
 		prepare_sales_invoice_credit_note(doc)
@@ -195,6 +240,8 @@ def generate_credit_note_xml(doc, method=None):
 		or not doc.get("is_return")
 		or str(doc.get("dgii_ecf_type") or "") != CREDIT_NOTE_ECF_TYPE
 	):
+		return None
+	if _is_return_ecf_disabled(doc):
 		return None
 	if not _ecf_app_available():
 		frappe.throw(_("Install and migrate dgii_encf before generating the electronic credit note."))

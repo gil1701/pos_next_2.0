@@ -43,6 +43,45 @@ describe("local receipt footer", () => {
 		expect(html).not.toContain("BrainWise")
 	})
 
+	it("prints the total discount across all units", () => {
+		const html = buildReceiptHTML({
+			...invoice,
+			items: [
+				{
+					item_name: "Discounted item",
+					qty: 2,
+					price_list_rate: 1500,
+					rate: 1450,
+					discount_amount: 50,
+					discount_percentage: 3.33,
+				},
+			],
+			grand_total: 2900,
+		})
+
+		expect(html).toContain("Discount (3.33%):</span><span>-100.00</span>")
+	})
+
+	it("prints credit-note line discounts in positive total amounts", () => {
+		const html = buildReceiptHTML({
+			...invoice,
+			is_return: 1,
+			dgii_ecf_type: "34",
+			items: [
+				{
+					item_name: "Returned item",
+					qty: -2,
+					rate: -1450,
+					discount_amount: -50,
+					discount_percentage: 3.33,
+				},
+			],
+			grand_total: -2900,
+		})
+
+		expect(html).toContain("Discount (3.33%):</span><span>100.00</span>")
+	})
+
 	it("prints e-CF credit-note monetary values as positive without changing invoice data", () => {
 		const creditNote = {
 			...invoice,

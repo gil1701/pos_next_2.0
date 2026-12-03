@@ -529,7 +529,7 @@
 				:allow-credit-sale="posSettingsStore.allowCreditSale"
 				:allow-customer-credit-payment="posSettingsStore.allowCustomerCreditPayment"
 				:allow-write-off="posSettingsStore.allowWriteOffChange"
-				:enable-dgii-ecf="true"
+				:enable-dgii-ecf="posSettingsStore.enableElectronicInvoicing"
 				:write-off-limit="shiftStore.writeOffLimit"
 				:is-default-customer="Boolean(shiftStore.profileCustomer && (cartStore.customer?.name || cartStore.customer) === shiftStore.profileCustomer)"
 				:customer="cartStore.customer"
@@ -1068,9 +1068,9 @@
 // when component remounts due to translationVersion changes.
 // Tracks the profile+shift key so a user/shift change correctly re-initializes.
 // biome-ignore lint/style/useConst: Reassigned from script setup lifecycle handlers.
-let _initializedKey = null;
+let _initializedKey = null
 // biome-ignore lint/style/useConst: Reassigned from script setup lifecycle handlers.
-let _posInitPromise = null;
+let _posInitPromise = null
 </script>
 
 <script setup>
@@ -1189,13 +1189,19 @@ const { showSuccess, showError, showWarning } = useToast();
 const log = logger.create("POSSale");
 
 watch(
-	() => shiftStore.profileCompany,
-	async (company) => {
-		if (!company || offlineStore.isOffline) return;
+	() => [shiftStore.profileCompany, shiftStore.profileName],
+	async ([company, posProfile]) => {
+		if (!company || !posProfile || offlineStore.isOffline) return;
 		try {
-			const response = await call("pos_next.api.dgii.get_pos_ecf_config", { company });
+			const response = await call("pos_next.api.dgii.get_pos_ecf_config", {
+				company,
+				pos_profile: posProfile,
+			});
 			const config = response?.message || response || { enabled: false };
-			localStorage.setItem(`pos-next-dgii-ecf:${company}`, JSON.stringify(config));
+			localStorage.setItem(
+				`pos-next-dgii-ecf:${company}:${posProfile}`,
+				JSON.stringify(config)
+			);
 		} catch (error) {
 			log.debug("Unable to cache DGII e-CF configuration", error);
 		}

@@ -1,6 +1,7 @@
 """Tests for e-CF buyer details in the POS receipt print format."""
 
 import json
+import re
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -136,6 +137,36 @@ class TestReceiptEcfDetails(unittest.TestCase):
 		self.assertIn("Total impuestos:", rendered)
 		self.assertIn("$ 36.50", rendered)
 		self.assertNotIn("Subtotal:", rendered)
+
+	def test_receipt_prints_discount_total_for_all_item_units(self):
+		html = _inject_receipt_ecf_details(
+			self.source_html,
+			self.details_template,
+			self.qr_template,
+			self.issuer_template,
+			self.taxes_template,
+			self.item_code_template,
+		)
+		match = re.search(
+			r'<div class="row discount-line">.*?currency_symbol }} ({{.*?}})</span>',
+			html,
+			re.DOTALL,
+		)
+		self.assertIsNotNone(match)
+		template = self.environment.from_string(match.group(1))
+
+		self.assertEqual(
+			template.render(
+				item=SimpleNamespace(qty=2, discount_amount=50), _pos_next_credit_note=False
+			),
+			"100.00",
+		)
+		self.assertEqual(
+			template.render(
+				item=SimpleNamespace(qty=-2, discount_amount=-50), _pos_next_credit_note=True
+			),
+			"100.00",
+		)
 
 	def test_credit_note_prints_positive_itbis_and_other_taxes_when_aggregate_is_zero(self):
 		template = self.environment.from_string(self.taxes_template)

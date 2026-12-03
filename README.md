@@ -671,3 +671,17 @@ La cobertura del parser y las traducciones se puede ejecutar desde la raíz del 
 python3 -m unittest pos_next.test_dgii_registry pos_next.test_dgii_registry_sync pos_next.test_dgii_ecf pos_next.test_es_translations pos_next.test_ar_translations
 ```
 
+### Requisito de `dgii_encf` y activación desde POS Settings
+
+La emisión electrónica de POS Next requiere que `dgii_encf` esté instalada y migrada en el mismo sitio ERPNext. En **POS Settings**, pulsa **Verify dgii_encf**: el servidor comprueba tanto la instalación como el estado global de facturación electrónica en `ECF Settings` para la empresa del perfil. Solo si ambos requisitos están activos se permite habilitar **Enable Electronic Invoicing (DGII)**; la comprobación también se ejecuta al abrir los ajustes. Si `ECF Settings` está pausado o no existe para esa empresa, la pantalla muestra el motivo y el backend rechaza una activación nueva, incluso por API o desde el formulario de Desk.
+
+Durante `after_install`, `after_sync` y `after_migrate`, POS Next revisa la dependencia. Si `dgii_encf` no está instalada, desactiva únicamente `enable_electronic_invoicing` en los registros de `POS Settings` existentes; los registros nuevos tienen el ajuste apagado por defecto. Una instalación posterior de `dgii_encf` no activa e-CF automáticamente: verifica de nuevo desde POS Settings y habilítalo explícitamente. Si la app está instalada pero aún no migrada, ejecuta `bench --site <sitio> migrate` antes de activar o emitir.
+
+La emisión requiere ambos controles: **Enable Electronic Invoicing (DGII)** en `POS Settings` del perfil y el control global habilitado en `ECF Settings` para la empresa del perfil. POS Next consulta el estado global por empresa; una empresa habilitada no habilita otra que esté pausada. Si `dgii_encf` está ausente o cualquiera de los controles está apagado, POS Next oculta los tipos e-CF, evita la consulta del padrón y permite guardar/enviar nuevas facturas y devoluciones por el flujo estándar de ERPNext, sin generar e-CF 31/32/44/45 o nota 34 ni consultar/reservar secuencias.
+
+La pausa solo afecta emisiones futuras: no borra, cancela, edita ni renumera facturas contabilizadas, documentos `ECF Document` o secuencias ya usadas. Si un borrador ya tiene un documento e-CF asociado, no se limpian sus campos y la operación se bloquea para preservar el historial. Los valores antiguos `NULL` o ausentes del ajuste local se tratan como desactivados de forma segura; una activación local nueva solo se acepta cuando el control global por empresa está activo. El estado global apagado hace que POS Next no emita aunque el ajuste local almacenado aún figure activado.
+
+El hook de `Sales Invoice` importa `pos_next.api.credit_notes` también para facturas ordinarias. El helper del control POS se carga de forma diferida en ese módulo para que una discrepancia temporal entre procesos/versiones no impida guardar una factura estándar; para emitir notas e-CF se necesita desplegar la versión compatible de POS Next y reiniciar backend/workers.
+
+Para desplegar el ajuste, ejecuta `bench --site <sitio> migrate`, `bench build --app pos_next` y recarga el navegador. Cobertura focalizada: `python -m unittest pos_next.test_pos_ecf_toggle pos_next.test_ecf_credit_notes pos_next.test_dgii_ecf`.
+

@@ -1,10 +1,11 @@
 """POS integration with the optional dgii_encf app and local DGII RNC registry."""
 
 import itertools
+from importlib import import_module
 
 import frappe
 from frappe import _
-from frappe.utils import flt, getdate, now_datetime, today
+from frappe.utils import cint, flt, getdate, now_datetime, today
 
 from pos_next.dgii_registry import (
 	is_active_taxpayer_status,
@@ -31,6 +32,45 @@ def _ecf_fields_available():
 	if "dgii_encf" not in frappe.get_installed_apps():
 		return False
 	return frappe.get_meta("Sales Invoice").has_field("dgii_ecf_type")
+
+
+def _is_global_ecf_enabled(company):
+	"""Read dgii_encf's company-level pause without importing it at module load."""
+	if "dgii_encf" not in frappe.get_installed_apps():
+		return False
+	if not company:
+		return False
+
+	try:
+		feature_control = import_module(
+			"dgii_encf.dgii_encf.doctype.ecf_settings.feature_control"
+		)
+		check_enabled = getattr(feature_control, "is_electronic_invoicing_enabled", None)
+		if not callable(check_enabled):
+			return False
+		return bool(check_enabled(company))
+	except Exception:
+		# Fail closed for e-CF while allowing ordinary ERPNext invoices to continue.
+		return False
+
+
+def is_pos_ecf_enabled(pos_profile=None, company=None):
+	"""Return whether both the POS and company settings allow new e-CFs."""
+	if pos_profile:
+		if not _has_doctype("POS Settings"):
+			return False
+		settings_meta = frappe.get_meta("POS Settings")
+		if not settings_meta.has_field("enable_electronic_invoicing"):
+			return False
+		enabled = frappe.db.get_value(
+			"POS Settings", {"pos_profile": pos_profile}, "enable_electronic_invoicing"
+		)
+		if not cint(enabled):
+			return False
+
+	if not company and pos_profile:
+		company = frappe.db.get_value("POS Profile", pos_profile, "company")
+	return _is_global_ecf_enabled(company)
 
 
 def _available_sequences(company, ecf_types=ECF_TYPES):
@@ -75,17 +115,31 @@ def _requires_tax_id(ecf_type, grand_total):
 
 
 @frappe.whitelist()
-def get_pos_ecf_config(company=None):
+def get_pos_ecf_config(company=None, pos_profile=None):
 	"""Return e-CF capabilities and setup state for the POS checkout UI."""
+	if pos_profile:
+		profile_company = frappe.db.get_value("POS Profile", pos_profile, "company")
+		if company and profile_company and company != profile_company:
+			frappe.throw(_("The POS Profile does not belong to the selected company."))
+		company = company or profile_company
+
+	pos_enabled = is_pos_ecf_enabled(pos_profile, company=company)
 	if not _ecf_fields_available():
-		return {"enabled": False, "ready": False, "available_types": [], "registry": _registry_summary()}
+		return {
+			"enabled": False,
+			"pos_enabled": pos_enabled,
+			"ready": False,
+			"available_types": [],
+			"registry": _registry_summary(),
+		}
 
 	settings_available = bool(company and frappe.db.exists("ECF Settings", company))
-	available_types = sorted(_available_sequences(company))
+	available_types = sorted(_available_sequences(company)) if pos_enabled else []
 	registry = _registry_summary()
 	return {
-		"enabled": True,
-		"ready": settings_available and bool(available_types),
+		"enabled": pos_enabled,
+		"pos_enabled": pos_enabled,
+		"ready": pos_enabled and settings_available and bool(available_types),
 		"available_types": available_types,
 		"settings_available": settings_available,
 		"registry": registry,
@@ -93,8 +147,10 @@ def get_pos_ecf_config(company=None):
 
 
 @frappe.whitelist()
-def lookup_taxpayer(tax_id):
+def lookup_taxpayer(tax_id, pos_profile=None, company=None):
 	"""Look up an RNC/cédula in the locally imported official DGII file."""
+	if not is_pos_ecf_enabled(pos_profile, company=company):
+		frappe.throw(_("Electronic invoicing is disabled for this POS Profile or company."))
 	if frappe.session.user == "Guest" or not frappe.has_permission("Sales Invoice", "create"):
 		frappe.throw(_("You do not have permission to verify a taxpayer for a POS invoice."), frappe.PermissionError)
 
@@ -238,7 +294,24 @@ def _replace_taxpayer_registry(records, check_pause=None):
 
 def apply_pos_ecf_fields(invoice, request_data=None):
 	"""Set and validate DGII fields for POS sales before saving or submitting."""
-	if invoice.doctype != "Sales Invoice" or invoice.get("is_return"):
+	if invoice.doctype != "Sales Invoice":
+		return
+	if not is_pos_ecf_enabled(invoice.get("pos_profile"), company=invoice.get("company")):
+		if cint(invoice.get("docstatus") or 0) == 0:
+			if (
+				invoice.get("name")
+				and _has_doctype("ECF Document")
+				and frappe.db.exists("ECF Document", {"sales_invoice": invoice.name})
+			):
+				frappe.throw(
+					_("This invoice already has an e-CF record; its fiscal sequence and history were preserved.")
+				)
+			meta = frappe.get_meta("Sales Invoice")
+			for fieldname in ("dgii_ecf_type", "dgii_encf"):
+				if meta.has_field(fieldname):
+					invoice.set(fieldname, None)
+		return
+	if invoice.get("is_return"):
 		return
 	if "dgii_encf" not in frappe.get_installed_apps():
 		if (request_data or {}).get("dgii_ecf_type"):

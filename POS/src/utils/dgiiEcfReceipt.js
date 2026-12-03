@@ -52,7 +52,8 @@ export function buildDgiiReceiptSection(invoiceData, translate = (label) => labe
 		}
 	}
 
-	if (ecfType !== "32") {
+	const grandTotal = Number.parseFloat(invoiceData?.grand_total) || 0;
+	if (ecfType !== "32" || grandTotal >= 250000) {
 		if (invoiceData.customer_name) {
 			rows.push(
 				`<div><span>${translate("Legal name:")}</span><span>${escapeHtml(invoiceData.customer_name)}</span></div>`

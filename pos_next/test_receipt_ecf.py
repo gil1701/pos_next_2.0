@@ -168,6 +168,57 @@ class TestReceiptEcfDetails(unittest.TestCase):
 			"100.00",
 		)
 
+	def test_receipt_uses_effective_rate_unless_an_item_discount_is_present(self):
+		html = _inject_receipt_ecf_details(
+			self.source_html,
+			self.details_template,
+			self.qr_template,
+			self.issuer_template,
+			self.taxes_template,
+			self.item_code_template,
+		)
+		start = html.index("{%- for item in doc.items -%}")
+		end_marker = "{%- endfor -%}"
+		end = html.index(end_marker, start) + len(end_marker)
+		item_template = self.environment.from_string(html[start:end])
+
+		regular_item = SimpleNamespace(
+			qty=2,
+			item_name="Changed-price item",
+			item_code="SKU-1",
+			price_list_rate=1500,
+			rate=200000,
+			discount_amount=0,
+			discount_percentage=0,
+			is_free_item=0,
+			serial_no=None,
+		)
+		regular_receipt = item_template.render(
+			doc=SimpleNamespace(items=[regular_item]),
+			currency_symbol="$",
+			_pos_next_credit_note=False,
+		)
+		self.assertIn("$ 200,000.00", regular_receipt)
+		self.assertIn("$ 400,000.00", regular_receipt)
+		self.assertNotIn("$ 1,500.00", regular_receipt)
+
+		discounted_item = SimpleNamespace(
+			**{
+				**vars(regular_item),
+				"rate": 1450,
+				"discount_amount": 50,
+				"discount_percentage": 3.33,
+			}
+		)
+		discounted_receipt = item_template.render(
+			doc=SimpleNamespace(items=[discounted_item]),
+			currency_symbol="$",
+			_pos_next_credit_note=False,
+		)
+		self.assertIn("$ 1,500.00", discounted_receipt)
+		self.assertIn("$ 3,000.00", discounted_receipt)
+		self.assertIn("$ 100.00", discounted_receipt)
+
 	def test_credit_note_prints_positive_itbis_and_other_taxes_when_aggregate_is_zero(self):
 		template = self.environment.from_string(self.taxes_template)
 		rendered = template.render(
@@ -253,6 +304,32 @@ class TestReceiptEcfDetails(unittest.TestCase):
 		self.assertNotIn("Walk-in Customer", html)
 		self.assertNotIn("101010101", html)
 		self.assertNotIn("Razón social:", html)
+
+	def test_consumer_receipt_prints_buyer_details_at_rfce_threshold(self):
+		below_threshold = self.render_details(
+			dgii_ecf_type="32",
+			grand_total=249999.99,
+			customer_name="Compañía de Prueba",
+			tax_id="101010101",
+		)
+		at_threshold = self.render_details(
+			dgii_ecf_type="32",
+			grand_total=250000,
+			customer_name="Compañía de Prueba",
+			tax_id="101010101",
+		)
+		above_threshold = self.render_details(
+			dgii_ecf_type="32",
+			grand_total=250000.01,
+			customer_name="Compañía de Prueba",
+			tax_id="101010101",
+		)
+
+		self.assertNotIn("Razón social:", below_threshold)
+		self.assertIn("Razón social:</b> Compañía de Prueba", at_threshold)
+		self.assertIn("RNC/Cédula:</b> 101010101", at_threshold)
+		self.assertIn("Razón social:</b> Compañía de Prueba", above_threshold)
+		self.assertIn("RNC/Cédula:</b> 101010101", above_threshold)
 
 	def test_identified_receipt_prints_legal_name_and_rnc(self):
 		html = self.render_details(

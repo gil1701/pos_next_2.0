@@ -213,7 +213,10 @@ export function buildReceiptHTML(invoiceData) {
 				item.posnext_discount_source === "friends_and_family";
 			const discountLabel = isFnf ? t("Friends & Family discount") : t("Discount");
 			const displayQty = positiveCreditNote ? Math.abs(Number.parseFloat(qty) || 0) : qty;
-			const displayRate = item.price_list_rate || item.rate || 0;
+			const displayRate =
+				hasDiscount && item.price_list_rate != null
+					? item.price_list_rate
+					: (item.rate ?? item.price_list_rate ?? 0);
 			const subtotal = qty * displayRate;
 			return `
 						<div class="item-row">

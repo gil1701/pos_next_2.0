@@ -43,6 +43,39 @@ describe("local receipt footer", () => {
 		expect(html).not.toContain("BrainWise")
 	})
 
+	it("prints the buyer tax details for a type 32 receipt at the RFCE threshold", () => {
+		const html = buildReceiptHTML({
+			...invoice,
+			dgii_ecf_type: "32",
+			grand_total: 250000,
+			customer_name: "Compañía de Prueba",
+			tax_id: "101010101",
+		})
+
+		expect(html).toContain("Compañía de Prueba")
+		expect(html).toContain("101010101")
+	})
+
+	it("prints the effective item rate when the list price is stale and there is no discount", () => {
+		const html = buildReceiptHTML({
+			...invoice,
+			items: [
+				{
+					item_name: "Changed-price item",
+					qty: 2,
+					price_list_rate: 1500,
+					rate: 200000,
+					discount_amount: 0,
+				},
+			],
+			grand_total: 400000,
+		})
+
+		expect(html).toContain("2 × 200,000.00")
+		expect(html).toContain("400,000.00</strong>")
+		expect(html).not.toContain("1,500.00")
+	})
+
 	it("prints the total discount across all units", () => {
 		const html = buildReceiptHTML({
 			...invoice,
@@ -59,6 +92,8 @@ describe("local receipt footer", () => {
 			grand_total: 2900,
 		})
 
+		expect(html).toContain("2 × 1,500.00")
+		expect(html).toContain("3,000.00</strong>")
 		expect(html).toContain("Discount (3.33%):</span><span>-100.00</span>")
 	})
 

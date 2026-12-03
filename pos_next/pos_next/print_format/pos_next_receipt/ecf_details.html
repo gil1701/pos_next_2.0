@@ -25,7 +25,7 @@
 {%- endif -%}
 {%- endif -%}
 {%- endif -%}
-{%- if ecf_type != "32" -%}
+{%- if ecf_type != "32" or (doc.grand_total or 0) >= 250000 -%}
 {%- set buyer_name = doc.customer_name or frappe.db.get_value("Customer", doc.customer, "customer_name") -%}
 {%- set buyer_tax_id = doc.tax_id or frappe.db.get_value("Customer", doc.customer, "tax_id") -%}
 {%- if buyer_name -%}

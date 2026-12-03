@@ -256,6 +256,17 @@ def _inject_receipt_ecf_details(
 	def format_amount(value):
 		return f"({value})|abs if _pos_next_credit_note else ({value})"
 
+	item_loop = "{%- for item in doc.items -%}"
+	item_rate_assignment = (
+		"{%- set _pos_next_item_rate = item.price_list_rate "
+		"if (item.discount_amount or item.discount_percentage) and item.price_list_rate is not none "
+		"else (item.rate if item.rate is not none else (item.price_list_rate or 0)) -%}"
+	)
+	if item_loop in html and item_rate_assignment not in html:
+		html = html.replace(item_loop, item_loop + "\n" + item_rate_assignment, 1)
+	html = html.replace("item.qty * (item.price_list_rate or item.rate)", "item.qty * _pos_next_item_rate")
+	html = html.replace("item.price_list_rate or item.rate", "_pos_next_item_rate")
+
 	total_tax_expression = (
 		"doc.total_taxes_and_charges or "
 		"(doc.taxes|selectattr('tax_amount')|sum(attribute='tax_amount'))"
@@ -267,8 +278,8 @@ def _inject_receipt_ecf_details(
 	)
 	for expression in (
 		"item.qty",
-		"item.price_list_rate or item.rate",
-		"item.qty * (item.price_list_rate or item.rate)",
+		"_pos_next_item_rate",
+		"item.qty * _pos_next_item_rate",
 		"doc.grand_total",
 		"payment.amount",
 		"doc.paid_amount or 0",

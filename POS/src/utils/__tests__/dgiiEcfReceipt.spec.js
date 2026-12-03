@@ -28,26 +28,43 @@ describe("e-CF receipt details", () => {
 		expect(buildDgiiIssuerSection({ dgii_ecf_type: "31" })).toBe("");
 	});
 
-	it("prints the complete official consumer receipt name in bold without buyer details for type 32", () => {
-		const html = buildDgiiReceiptSection(
-			{
-				dgii_ecf_type: "32",
-				dgii_encf: "E320000000001",
-				sequence_expiry_date: "31-12-2028",
-				customer_name: "Walk-in Customer",
-				tax_id: "101010101",
-			},
+	it("prints buyer details for type 32 only when the RFCE threshold is reached", () => {
+		const invoice = {
+			dgii_ecf_type: "32",
+			dgii_encf: "E320000000001",
+			sequence_expiry_date: "31-12-2028",
+			customer_name: "Compañía de Prueba",
+			tax_id: "101010101",
+		};
+		const belowThreshold = buildDgiiReceiptSection(
+			{ ...invoice, grand_total: 249999.99 },
+			translateToSpanish
+		);
+		const atThreshold = buildDgiiReceiptSection(
+			{ ...invoice, grand_total: 250000 },
+			translateToSpanish
+		);
+		const aboveThreshold = buildDgiiReceiptSection(
+			{ ...invoice, grand_total: 250000.01 },
 			translateToSpanish
 		);
 
-		expect(html).not.toContain("Comprobante fiscal electrónico:");
-		expect(html).toContain("<strong>Factura de Consumo Electrónica</strong>");
-		expect(html).toContain("E320000000001");
-		expect(html.indexOf("Vencimiento de secuencia:")).toBeGreaterThan(html.indexOf("E320000000001"));
-		expect(html).toContain("31-12-2028");
-		expect(html).not.toContain("Walk-in Customer");
-		expect(html).not.toContain("101010101");
-		expect(html).not.toContain("Razón social:");
+		expect(belowThreshold).not.toContain("Comprobante fiscal electrónico:");
+		expect(belowThreshold).toContain("<strong>Factura de Consumo Electrónica</strong>");
+		expect(belowThreshold).toContain("E320000000001");
+		expect(belowThreshold.indexOf("Vencimiento de secuencia:")).toBeGreaterThan(
+			belowThreshold.indexOf("E320000000001")
+		);
+		expect(belowThreshold).toContain("31-12-2028");
+		expect(belowThreshold).not.toContain("Compañía de Prueba");
+		expect(belowThreshold).not.toContain("101010101");
+		expect(belowThreshold).not.toContain("Razón social:");
+		expect(atThreshold).toContain("Razón social:");
+		expect(atThreshold).toContain("Compañía de Prueba");
+		expect(atThreshold).toContain("RNC/Cédula:");
+		expect(atThreshold).toContain("101010101");
+		expect(aboveThreshold).toContain("Razón social:");
+		expect(aboveThreshold).toContain("RNC/Cédula:");
 	});
 
 	it("prints the complete official type 44 name, legal name and tax ID", () => {

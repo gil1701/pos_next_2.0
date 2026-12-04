@@ -5,6 +5,9 @@ import { offlineState } from "../utils/offline/offlineState";
 import { logger } from "../utils/logger";
 import { useBootstrapStore } from "../stores/bootstrap";
 import { setLocale } from "../utils/currency";
+import { SUPPORTED_LOCALES } from "../utils/locales";
+
+export { SUPPORTED_LOCALES } from "../utils/locales";
 
 const log = logger.create("Locale");
 
@@ -29,40 +32,6 @@ function getFlagUrlSvg(countryCode) {
 	if (!countryCode) return null;
 	return `https://flagcdn.com/${countryCode.toLowerCase()}.svg`;
 }
-
-// Supported languages configuration
-export const SUPPORTED_LOCALES = {
-	en: {
-		name: "English",
-		nativeName: "English",
-		countryCode: "us",
-		dir: "ltr",
-	},
-	es: {
-		name: "Spanish",
-		nativeName: "Español",
-		countryCode: "do",
-		dir: "ltr",
-	},
-	ar: {
-		name: "Arabic",
-		nativeName: "العربية",
-		countryCode: "eg",
-		dir: "rtl",
-	},
-	id: {
-		name: "Indonesian",
-		nativeName: "Bahasa",
-		countryCode: "id",
-		dir: "ltr",
-	},
-	"pt-br": {
-		name: "Portuguese (Brazil)",
-		nativeName: "Portugues (Brasil)",
-		countryCode: "br",
-		dir: "ltr",
-	},
-};
 
 /**
  * Fetch allowed locales from POS Settings

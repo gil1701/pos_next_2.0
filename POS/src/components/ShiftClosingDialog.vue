@@ -71,7 +71,7 @@
 									{{ __("Gross Sales") }}
 								</div>
 								<div
-									class="text-lg md:text-2xl font-bold text-blue-900 mb-0.5 md:mb-1 truncate"
+									class="text-base md:text-2xl font-bold text-blue-900 mb-0.5 md:mb-1 break-all tabular-nums"
 								>
 									{{ formatCurrency(grossSales) }}
 								</div>
@@ -93,7 +93,7 @@
 									{{ __("Returns") }}
 								</div>
 								<div
-									class="text-lg md:text-2xl font-bold text-red-700 mb-0.5 md:mb-1 truncate"
+									class="text-base md:text-2xl font-bold text-red-700 mb-0.5 md:mb-1 break-all tabular-nums"
 								>
 									-{{ formatCurrency(closingData.returns_total) }}
 								</div>
@@ -111,12 +111,29 @@
 									{{ __("POS Expenses") }}
 								</div>
 								<div
-									class="text-lg md:text-2xl font-bold text-amber-900 mb-0.5 md:mb-1 truncate"
+									class="text-base md:text-2xl font-bold text-amber-900 mb-0.5 md:mb-1 break-all tabular-nums"
 								>
 									-{{ formatCurrency(closingData.expenses_total) }}
 								</div>
 								<div class="text-amber-700 text-xs">
 									{{ __("{0} expenses", [closingData.expenses_count]) }}
+								</div>
+							</div>
+
+							<div
+								v-if="hasSupplierPayments"
+								class="text-start bg-orange-50 border border-orange-200 rounded-lg p-3 md:p-4"
+							>
+								<div class="text-orange-700 text-xs uppercase font-medium mb-1">
+									{{ __("Supplier Payments") }}
+								</div>
+								<div
+									class="text-base md:text-2xl font-bold text-orange-900 mb-0.5 md:mb-1 break-all tabular-nums"
+								>
+									-{{ formatCurrency(closingData.supplier_payments_total) }}
+								</div>
+								<div class="text-orange-700 text-xs">
+									{{ __("{0} payments", [closingData.supplier_payments_count]) }}
 								</div>
 							</div>
 
@@ -128,7 +145,7 @@
 									{{ __("Net Sales") }}
 								</div>
 								<div
-									class="text-lg md:text-2xl font-bold text-green-900 mb-0.5 md:mb-1 truncate"
+									class="text-base md:text-2xl font-bold text-green-900 mb-0.5 md:mb-1 break-all tabular-nums"
 								>
 									{{ formatCurrency(closingData.grand_total) }}
 								</div>
@@ -143,7 +160,7 @@
 									{{ __("Collected") }}
 								</div>
 								<div
-									class="text-lg md:text-2xl font-bold text-emerald-900 mb-0.5 md:mb-1 truncate"
+									class="text-base md:text-2xl font-bold text-emerald-900 mb-0.5 md:mb-1 break-all tabular-nums"
 								>
 									{{ formatCurrency(collectedAmount) }}
 								</div>
@@ -161,7 +178,7 @@
 									{{ __("On Account") }}
 								</div>
 								<div
-									class="text-lg md:text-2xl font-bold text-amber-900 mb-0.5 md:mb-1 truncate"
+									class="text-base md:text-2xl font-bold text-amber-900 mb-0.5 md:mb-1 break-all tabular-nums"
 								>
 									{{ formatCurrency(outstandingTotal) }}
 								</div>
@@ -172,19 +189,19 @@
 
 							<!-- Net Cash Impact -->
 							<div
-								v-if="hasExpenses"
+								v-if="hasExpenses || hasSupplierPayments"
 								class="text-start bg-purple-50 border border-purple-200 rounded-lg p-3 md:p-4"
 							>
 								<div class="text-purple-700 text-xs uppercase font-medium mb-1">
 									{{ __("Net Cash Impact") }}
 								</div>
 								<div
-									class="text-lg md:text-2xl font-bold text-purple-900 mb-0.5 md:mb-1 truncate"
+									class="text-base md:text-2xl font-bold text-purple-900 mb-0.5 md:mb-1 break-all tabular-nums"
 								>
 									{{ formatCurrency(netCashImpact) }}
 								</div>
 								<div class="text-purple-700 text-xs">
-									{{ __("Sales - Returns - Expenses") }}
+									{{ __("Sales - Returns - Expenses - Supplier Payments") }}
 								</div>
 							</div>
 
@@ -196,7 +213,7 @@
 									{{ __("Tax Collected") }}
 								</div>
 								<div
-									class="text-lg md:text-2xl font-bold text-gray-900 mb-0.5 md:mb-1 truncate"
+									class="text-base md:text-2xl font-bold text-gray-900 mb-0.5 md:mb-1 break-all tabular-nums"
 								>
 									{{ formatCurrency(totalTax) }}
 								</div>
@@ -284,8 +301,8 @@
 						</button>
 
 						<div v-show="showInvoiceDetails" class="border-t border-gray-200">
-							<!-- Mobile Card View -->
-							<div class="md:hidden divide-y divide-gray-200">
+							<!-- Responsive Card View -->
+							<div class="xl:hidden divide-y divide-gray-200">
 								<div
 									v-for="(invoice, idx) in closingData.pos_transactions"
 									:key="idx"
@@ -296,11 +313,11 @@
 											: 'hover:bg-gray-50',
 									]"
 								>
-									<div class="flex justify-between items-start mb-2">
-										<div class="flex items-center gap-2">
+									<div class="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3 mb-2">
+										<div class="flex min-w-0 flex-wrap items-center gap-2">
 											<span
 												:class="[
-													'text-xs font-medium',
+													'text-xs font-medium break-all',
 													invoice.is_return
 														? 'text-red-700'
 														: 'text-gray-900',
@@ -329,34 +346,36 @@
 												}}
 											</span>
 										</div>
-										<span
-											:class="[
-												'text-sm font-semibold',
-												invoice.is_return
-													? 'text-red-700'
-													: 'text-gray-900',
-											]"
-										>
-											{{ formatCurrency(invoice.grand_total) }}
+										<div class="min-w-0 text-end">
+											<span
+												:class="[
+													'block text-sm font-semibold tabular-nums whitespace-nowrap',
+													invoice.is_return
+														? 'text-red-700'
+														: 'text-gray-900',
+												]"
+											>
+												{{ formatCurrency(invoice.grand_total) }}
+											</span>
+											<div
+												v-if="invoice.outstanding_amount > 0"
+												class="mt-1 text-xs text-amber-700"
+											>
+												<div>{{ __("Unpaid") }}</div>
+												<div class="font-medium tabular-nums whitespace-nowrap">
+													{{ formatCurrency(invoice.outstanding_amount) }}
+												</div>
+											</div>
+										</div>
+									</div>
+									<div
+										class="flex min-w-0 justify-between items-center gap-2 text-xs text-gray-600"
+									>
+										<span class="min-w-0 truncate">{{ invoice.customer }}</span>
+										<span class="shrink-0 text-end text-gray-500">
+											<span class="block">{{ formatInvoiceDate(invoice.posting_date) }}</span>
+											<span class="block">{{ formatTime(invoice.posting_time) }}</span>
 										</span>
-									</div>
-									<div
-										v-if="invoice.outstanding_amount > 0"
-										class="text-xs text-amber-700 mb-1"
-									>
-										{{
-											__("Unpaid: {0}", [
-												formatCurrency(invoice.outstanding_amount),
-											])
-										}}
-									</div>
-									<div
-										class="flex justify-between items-center text-xs text-gray-600"
-									>
-										<span>{{ invoice.customer }}</span>
-										<span class="text-gray-500">{{
-											formatTime(invoice.posting_date)
-										}}</span>
 									</div>
 								</div>
 								<div class="bg-gray-50 p-3">
@@ -371,9 +390,16 @@
 								</div>
 							</div>
 
-							<!-- Desktop Table View -->
-							<div class="hidden md:block overflow-x-auto">
-								<table class="min-w-full divide-y divide-gray-200">
+							<!-- Wide-screen Table View -->
+							<div class="hidden xl:block overflow-x-auto">
+								<table class="w-full table-fixed divide-y divide-gray-200">
+									<colgroup>
+										<col class="w-[22%]" />
+										<col class="w-[16%]" />
+										<col class="w-[22%]" />
+										<col class="w-[15%]" />
+										<col class="w-[25%]" />
+									</colgroup>
 									<thead class="bg-gray-50">
 										<tr>
 											<th
@@ -394,7 +420,7 @@
 											<th
 												class="px-6 py-3 text-start text-xs font-medium text-gray-500 uppercase"
 											>
-												{{ __("Time") }}
+												{{ __("Date & Time") }}
 											</th>
 											<th
 												class="px-6 py-3 text-start text-xs font-medium text-gray-500 uppercase"
@@ -413,10 +439,10 @@
 													: 'hover:bg-gray-50'
 											"
 										>
-											<td class="text-start px-6 py-4 whitespace-nowrap">
+											<td class="text-start px-3 py-4">
 												<span
 													:class="[
-														'text-sm font-medium',
+														'block truncate text-sm font-medium',
 														invoice.is_return
 															? 'text-red-700'
 															: 'text-gray-900',
@@ -429,7 +455,7 @@
 													}}
 												</span>
 											</td>
-											<td class="text-start px-6 py-4 whitespace-nowrap">
+											<td class="text-start px-3 py-4">
 												<span
 													v-if="invoice.is_return"
 													class="px-2 py-1 text-xs font-medium bg-red-200 text-red-800 rounded"
@@ -438,7 +464,7 @@
 												</span>
 												<span
 													v-else-if="invoice.outstanding_amount > 0"
-													class="px-2 py-1 text-xs font-medium bg-amber-100 text-amber-800 rounded"
+													class="px-2 py-1 text-xs font-medium bg-amber-100 text-amber-800 rounded whitespace-normal"
 												>
 													{{
 														Number(invoice.collected_amount) > 0
@@ -454,19 +480,22 @@
 												</span>
 											</td>
 											<td
-												class="text-start px-6 py-4 whitespace-nowrap text-sm text-gray-600"
+												class="text-start px-3 py-4 text-sm text-gray-600"
 											>
-												{{ invoice.customer }}
+												<span class="block truncate" :title="invoice.customer">
+													{{ invoice.customer }}
+												</span>
 											</td>
 											<td
-												class="text-start px-6 py-4 whitespace-nowrap text-sm text-gray-500"
+												class="text-start px-3 py-4 text-sm text-gray-500"
 											>
-												{{ formatTime(invoice.posting_date) }}
+												{{ formatInvoiceDate(invoice.posting_date) }}
+												{{ formatTime(invoice.posting_time) }}
 											</td>
-											<td class="text-start px-6 py-4 whitespace-nowrap">
+											<td class="px-3 py-4 text-end">
 												<span
 													:class="[
-														'text-sm font-semibold',
+														'block text-sm font-semibold tabular-nums whitespace-nowrap',
 														invoice.is_return
 															? 'text-red-700'
 															: 'text-gray-900',
@@ -478,13 +507,10 @@
 													v-if="invoice.outstanding_amount > 0"
 													class="text-xs text-amber-700"
 												>
-													{{
-														__("Unpaid: {0}", [
-															formatCurrency(
-																invoice.outstanding_amount
-															),
-														])
-													}}
+													<div>{{ __("Unpaid") }}</div>
+													<div class="font-medium tabular-nums whitespace-nowrap">
+														{{ formatCurrency(invoice.outstanding_amount) }}
+													</div>
 												</div>
 											</td>
 										</tr>
@@ -493,12 +519,12 @@
 										<tr>
 											<td
 												colspan="4"
-												class="px-6 py-4 text-start text-sm font-semibold text-gray-700"
+												class="px-3 py-4 text-start text-sm font-semibold text-gray-700"
 											>
 												{{ __("Net Total:") }}
 											</td>
-											<td class="px-6 py-4 whitespace-nowrap text-start">
-												<span class="text-base font-bold text-gray-900">
+											<td class="px-3 py-4 text-end">
+												<span class="text-base font-bold text-gray-900 tabular-nums whitespace-nowrap">
 													{{ formatCurrency(closingData.grand_total) }}
 												</span>
 											</td>
@@ -544,7 +570,7 @@
 											{{ __("Expense Account") }}
 										</th>
 										<th
-											class="px-4 py-3 text-start text-xs font-medium text-gray-500 uppercase"
+											class="px-6 py-3 text-end text-xs font-medium text-gray-500 uppercase"
 										>
 											{{ __("Amount") }}
 										</th>
@@ -584,6 +610,81 @@
 										</td>
 									</tr>
 								</tbody>
+							</table>
+						</div>
+					</div>
+
+					<!-- Supplier Invoice Payments -->
+					<div
+						v-if="hasSupplierPayments"
+						class="bg-white border border-gray-200 rounded-lg overflow-hidden shadow-sm"
+					>
+						<div class="px-3 py-3 md:px-6 md:py-4 border-b border-gray-200 bg-orange-50">
+							<h3 class="text-sm md:text-lg font-semibold text-gray-900 text-start">
+								{{ __("Supplier Payments") }}
+							</h3>
+							<p class="text-xs md:text-sm text-gray-600 text-start">
+								{{
+									__("{0} payments, total {1}", [
+										closingData.supplier_payments_count,
+										formatCurrency(closingData.supplier_payments_total),
+									])
+								}}
+							</p>
+						</div>
+						<div class="overflow-x-auto">
+							<table class="min-w-full divide-y divide-gray-200">
+								<thead class="bg-gray-50">
+									<tr>
+										<th class="px-4 py-3 text-start text-xs font-medium text-gray-500 uppercase">
+											{{ __("Payment Entry") }}
+										</th>
+										<th class="px-4 py-3 text-start text-xs font-medium text-gray-500 uppercase">
+											{{ __("Purchase Invoice") }}
+										</th>
+										<th class="px-4 py-3 text-start text-xs font-medium text-gray-500 uppercase">
+											{{ __("Supplier") }}
+										</th>
+										<th class="px-4 py-3 text-start text-xs font-medium text-gray-500 uppercase">
+											{{ __("Cash Method") }}
+										</th>
+										<th class="px-4 py-3 text-end text-xs font-medium text-gray-500 uppercase">
+											{{ __("Amount") }}
+										</th>
+									</tr>
+								</thead>
+								<tbody class="divide-y divide-gray-200">
+									<tr
+										v-for="(payment, idx) in closingData.pos_supplier_payments"
+										:key="payment.payment_entry || idx"
+									>
+										<td class="px-4 py-3 text-sm text-gray-900 text-start">
+											{{ payment.payment_entry }}
+										</td>
+										<td class="px-4 py-3 text-sm text-gray-900 text-start">
+											{{ payment.purchase_invoice }}
+										</td>
+										<td class="px-4 py-3 text-sm text-gray-900 text-start">
+											{{ payment.supplier }}
+										</td>
+										<td class="px-4 py-3 text-sm text-gray-600 text-start">
+											{{ payment.mode_of_payment }}
+										</td>
+										<td class="px-4 py-3 text-sm font-semibold text-orange-800 text-end">
+											{{ formatCurrency(payment.amount) }}
+										</td>
+									</tr>
+								</tbody>
+								<tfoot class="bg-orange-50">
+									<tr>
+										<td colspan="4" class="px-4 py-3 text-start text-sm font-semibold text-orange-900">
+											{{ __("Total payments: {0}", [closingData.supplier_payments_count]) }}
+										</td>
+										<td class="px-4 py-3 text-end text-sm font-bold tabular-nums text-orange-900">
+											{{ formatCurrency(closingData.supplier_payments_total) }}
+										</td>
+									</tr>
+								</tfoot>
 							</table>
 						</div>
 					</div>
@@ -751,10 +852,20 @@
 													{{
 														__("Expenses: -{0}", [
 															formatCurrency(payment.expense_amount),
-														])
-													}}
-												</p>
-											</div>
+													])
+												}}
+											</p>
+											<p
+												v-if="payment.supplier_payment_amount > 0"
+												class="text-xs md:text-sm text-orange-700 text-start"
+											>
+												{{
+													__("Supplier invoices: -{0}", [
+														formatCurrency(payment.supplier_payment_amount),
+												])
+											}}
+										</p>
+										</div>
 										</div>
 
 										<!-- Status Badge -->
@@ -1214,10 +1325,15 @@ const open = computed({
 });
 
 const { getClosingShiftData, submitClosingShift } = useShift();
-const { formatCurrency, formatQuantity, formatDateTime, formatTime } = useFormatters();
+const { formatCurrency, formatQuantity, formatDateTime, formatDate, formatTime } = useFormatters();
 const { showSuccess, showWarning } = useToast();
 const posSettingsStore = usePOSSettingsStore();
 const { hideExpectedAmount } = storeToRefs(posSettingsStore);
+
+function formatInvoiceDate(value) {
+	const match = typeof value === "string" && value.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+	return match ? `${match[3]}/${match[2]}/${match[1]}` : formatDate(value);
+}
 
 const shiftStore = usePOSShiftStore();
 
@@ -1446,15 +1562,20 @@ const hasExpenses = computed(() => {
 	return (closingData.value.expenses_count || 0) > 0;
 });
 
+const hasSupplierPayments = computed(() => {
+	if (!closingData.value) return false;
+	return (closingData.value.supplier_payments_count || 0) > 0;
+});
+
 const netCashImpact = computed(() => {
 	if (!closingData.value) return 0;
-	// ?? keeps sales_total=0; || would fall back to grand_total and double-count returns
-	const sales = Number.parseFloat(
-		closingData.value.sales_total ?? closingData.value.grand_total ?? 0
+	return (closingData.value.payment_reconciliation || []).reduce(
+		(total, payment) =>
+			total +
+			Number.parseFloat(payment.expected_amount || 0) -
+			Number.parseFloat(payment.opening_amount || 0),
+		0,
 	);
-	const returns = Number.parseFloat(closingData.value.returns_total || 0);
-	const expenses = Number.parseFloat(closingData.value.expenses_total || 0);
-	return sales - returns - expenses;
 });
 
 // Count of sales invoices (non-returns)

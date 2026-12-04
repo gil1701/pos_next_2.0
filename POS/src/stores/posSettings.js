@@ -27,6 +27,7 @@ export const usePOSSettingsStore = defineStore("posSettings", () => {
 		allow_credit_sale: 0,
 		allow_customer_credit_payment: 0,
 		allow_return: 0,
+		allow_supplier_payments: 0,
 		enable_electronic_invoicing: 0,
 		allow_write_off_change: 0,
 		allow_partial_payment: 0,
@@ -130,6 +131,7 @@ export const usePOSSettingsStore = defineStore("posSettings", () => {
 		Boolean(settings.value.allow_customer_credit_payment),
 	)
 	const allowReturn = computed(() => Boolean(settings.value.allow_return))
+	const allowSupplierPayments = computed(() => Boolean(settings.value.allow_supplier_payments))
 	const enableElectronicInvoicing = computed(() =>
 		Number(settings.value.enable_electronic_invoicing ?? 0) === 1,
 	)
@@ -330,6 +332,7 @@ export const usePOSSettingsStore = defineStore("posSettings", () => {
 			allow_credit_sale: 0,
 			allow_customer_credit_payment: 0,
 			allow_return: 0,
+			allow_supplier_payments: 0,
 			enable_electronic_invoicing: 0,
 			allow_write_off_change: 0,
 			allow_partial_payment: 0,
@@ -449,6 +452,7 @@ export const usePOSSettingsStore = defineStore("posSettings", () => {
 		allowCreditSale,
 		allowCustomerCreditPayment,
 		allowReturn,
+		allowSupplierPayments,
 		enableElectronicInvoicing,
 		allowWriteOffChange,
 		allowPartialPayment,

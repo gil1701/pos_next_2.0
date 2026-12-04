@@ -52,6 +52,7 @@ doctype_js = {
 	"Customer": "public/js/customer.js",
 	"User": "public/js/user.js",
 	"POS Profile": "public/js/pos_profile.js",
+	"POS Settings": "public/js/pos_settings.js",
 	"Pricing Rule": "public/js/pricing_rule.js",
 	"Promotional Scheme": "public/js/promotional_scheme.js",
 	"POS DGII Registry": "public/js/dgii_registry.js",
@@ -169,6 +170,7 @@ doc_events = {
 		],
 		"before_submit": [
 			"pos_next.authorization.gate.enforce_document",
+			"pos_next.api.dgii_payments.before_submit_sales_invoice",
 			"pos_next.api.credit_notes.validate_sales_invoice_credit_note",
 		],
 		"before_cancel": "pos_next.api.sales_invoice_hooks.before_cancel",

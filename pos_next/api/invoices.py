@@ -1359,6 +1359,9 @@ def update_invoice(data):
 
 			ecf_request_data = {**data, "dgii_customer_tax_id": dgii_customer_tax_id}
 			apply_pos_ecf_fields(invoice_doc, ecf_request_data)
+			from pos_next.api.dgii_payments import apply_sales_invoice_payment_classifications
+
+			apply_sales_invoice_payment_classifications(invoice_doc)
 			_apply_pos_item_accounting_dimensions(invoice_doc)
 
 		invoice_doc.flags.ignore_permissions = True
@@ -2001,6 +2004,9 @@ def submit_invoice(invoice=None, data=None):
 			if dgii_customer_tax_id:
 				ecf_request_data["dgii_customer_tax_id"] = dgii_customer_tax_id
 			apply_pos_ecf_fields(invoice_doc, ecf_request_data)
+			from pos_next.api.dgii_payments import apply_sales_invoice_payment_classifications
+
+			apply_sales_invoice_payment_classifications(invoice_doc)
 			_apply_pos_item_accounting_dimensions(invoice_doc)
 		timer.mark("prepare_submit")
 

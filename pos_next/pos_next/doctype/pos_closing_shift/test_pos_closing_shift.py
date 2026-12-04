@@ -40,6 +40,7 @@ def _invoice(
 		{
 			"name": name,
 			"posting_date": "2026-06-12",
+			"posting_time": "14:35:20",
 			"customer": "Test Customer",
 			"currency": "USD",
 			"conversion_rate": 1,
@@ -154,6 +155,8 @@ class TestPOSClosingShift(unittest.TestCase):
 		self.assertEqual(txn_full["grand_total"], 100)
 		self.assertEqual(txn_full["collected_amount"], 100)
 		self.assertEqual(txn_full["outstanding_amount"], 0)
+		self.assertEqual(txn_full["posting_date"], "2026-06-12")
+		self.assertEqual(txn_full["posting_time"], "14:35:20")
 
 		self.assertEqual(txn_credit["grand_total"], 200)
 		self.assertEqual(txn_credit["collected_amount"], 0)

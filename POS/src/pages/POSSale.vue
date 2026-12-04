@@ -164,6 +164,26 @@
 						<span>{{ __("POS Expense") }}</span>
 					</button>
 					<button
+						v-if="canPaySupplierInvoices"
+						@click="openSupplierPaymentDialog"
+						class="w-full text-start px-4 py-2.5 text-sm text-gray-700 hover:bg-emerald-50 flex items-center gap-3 transition-colors"
+					>
+						<svg
+							class="w-5 h-5 text-emerald-600"
+							fill="none"
+							stroke="currentColor"
+							viewBox="0 0 24 24"
+						>
+							<path
+								stroke-linecap="round"
+								stroke-linejoin="round"
+								stroke-width="2"
+								d="M3 7h18M5 7v13h14V7M9 11h6m-6 4h6M8 4h8v3H8z"
+							/>
+						</svg>
+						<span>{{ __("Pay Supplier Invoice") }}</span>
+					</button>
+					<button
 						v-if="canAccessShiftActions"
 						@click="openReturnDialog"
 						class="w-full text-start px-4 py-2.5 text-sm text-gray-700 hover:bg-red-50 flex items-center gap-3 transition-colors"
@@ -592,9 +612,20 @@
 				:pos-profile="shiftStore.profileName"
 				:pos-opening-shift="shiftStore.currentShift?.name"
 				:currency="shiftStore.companyCurrency"
+				:allow-supplier-payments="canPaySupplierInvoices"
 				:maximum-expense-amount="shiftStore.maximumExpenseAmount"
 				@expense-created="handleExpenseCreated"
 				@expense-cancelled="handleExpenseCancelled"
+				@supplier-payment-created="handleSupplierPaymentCreated"
+			/>
+
+			<SupplierPaymentDialog
+				v-model="showSupplierPaymentDialog"
+				:pos-profile="shiftStore.profileName"
+				:pos-opening-shift="shiftStore.currentShift?.name"
+				:currency="shiftStore.companyCurrency"
+				:is-offline="offlineStore.isOffline"
+				@payment-created="handleSupplierPaymentCreated"
 			/>
 
 			<!-- Coupon Dialog -->
@@ -1099,6 +1130,7 @@ import ProductManagement from "@/components/sale/ProductManagement.vue";
 import PromotionManagement from "@/components/sale/PromotionManagement.vue";
 import ReturnInvoiceDialog from "@/components/sale/ReturnInvoiceDialog.vue";
 import ExpenseDialog from "@/components/sale/ExpenseDialog.vue";
+import SupplierPaymentDialog from "@/components/sale/SupplierPaymentDialog.vue";
 import WarehouseAvailabilityDialog from "@/components/sale/WarehouseAvailabilityDialog.vue";
 import POSSettings from "@/components/settings/POSSettings.vue";
 import InvoiceManagement from "@/components/invoices/InvoiceManagement.vue";
@@ -1359,6 +1391,10 @@ const canAccessShiftActions = computed(() => shiftStore.hasOpenShift);
 const canRecordPosExpense = computed(
 	() => canAccessShiftActions.value && shiftStore.allowPosExpense
 );
+const canPaySupplierInvoices = computed(
+	() => canAccessShiftActions.value && posSettingsStore.allowSupplierPayments,
+);
+const showSupplierPaymentDialog = ref(false);
 
 /** Desk link only for users with the Nexus POS Manager role (from bootstrap API). */
 const canSwitchToDesk = computed(() => Boolean(bootstrapStore.data?.can_switch_to_desk));
@@ -2589,6 +2625,13 @@ function openExpenseDialog() {
 	uiStore.showExpenseDialog = true;
 }
 
+function openSupplierPaymentDialog() {
+	if (!canPaySupplierInvoices.value) {
+		return;
+	}
+	showSupplierPaymentDialog.value = true;
+}
+
 function switchToDesk() {
 	if (!canAccessShiftActions.value || !canSwitchToDesk.value || typeof window === "undefined") {
 		return;
@@ -2713,6 +2756,10 @@ function handleExpenseCreated(expense) {
 function handleExpenseCancelled(expense) {
 	// ExpenseDialog reloads its own list/limits; toast is shown there too
 	log.debug("POS expense cancelled:", expense?.journal_entry || expense?.name);
+}
+
+function handleSupplierPaymentCreated(payment) {
+	log.info("POS supplier payment posted:", payment?.payment_entry);
 }
 
 function handleDiscountApplied(discount) {

@@ -685,3 +685,11 @@ El hook de `Sales Invoice` importa `pos_next.api.credit_notes` también para fac
 
 Para desplegar el ajuste, ejecuta `bench --site <sitio> migrate`, `bench build --app pos_next` y recarga el navegador. Cobertura focalizada: `python -m unittest pos_next.test_pos_ecf_toggle pos_next.test_ecf_credit_notes pos_next.test_dgii_ecf`.
 
+## Replicar la implementación en otro sitio
+
+La guía [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) resume las implementaciones versionadas, los hooks de instalación/migración, el orden de despliegue, las verificaciones y los datos que deben configurarse por sitio. Incluye las reglas actuales de impresión: precio efectivo cuando no hay descuento, descuento total por cantidad, importes positivos en notas e-CF 34 y datos del comprador para e-CF 32 desde RD$250,000.
+
+## Pagos a proveedores desde POS
+
+POS Next puede registrar pagos parciales o totales de facturas de compra con un `Payment Entry` estándar de ERPNext durante un turno abierto. Ese pago liquida Cuentas por pagar y reduce el efectivo esperado en el cierre bajo el método de caja seleccionado; no se registra como gasto POS ni se modifica el total vendido. La función está desactivada por defecto y requiere una cuenta `Cash` en moneda de la empresa. Consulta [Pagos POS a proveedores](docs/POS_SUPPLIER_PAYMENTS.md) para configuración, permisos y despliegue.
+

@@ -49,10 +49,7 @@ AMOUNT_TOLERANCE = 0.01
 # Default limits for list queries
 DEFAULT_INVOICE_LIMIT = 50
 MAX_INVOICE_LIMIT = 500
-
-# Default payment account types
-DEFAULT_PAYMENT_MODE = "Cash"
-
+DEFAULT_PAYMENT_MODE = "Cash"  # Display fallback for legacy payment history only.
 
 # ==========================================
 # Payment Tracking - ORM Based with Performance Optimization
@@ -341,7 +338,7 @@ def enrich_invoice_with_payment_history(invoice: dict, include_metadata: bool = 
 def create_payment_entry(
 	invoice_name: str,
 	amount: float,
-	mode_of_payment: str = DEFAULT_PAYMENT_MODE,
+	mode_of_payment: str,
 	payment_account: str | None = None,
 	reference_no: str | None = None,
 	remarks: str | None = None,
@@ -383,6 +380,8 @@ def create_payment_entry(
 	# Input validation
 	if not invoice_name or not isinstance(invoice_name, str):
 		frappe.throw(_("Invalid invoice name provided"))
+	if not mode_of_payment:
+		frappe.throw(_("Payment method is required"))
 
 	amount = flt(amount)
 	if amount <= 0:
@@ -460,6 +459,9 @@ def create_payment_entry(
 		pe.posting_date = posting_date
 		pe.reference_date = posting_date
 		pe.mode_of_payment = mode_of_payment
+		from pos_next.api.dgii_payments import apply_payment_entry_classification
+
+		apply_payment_entry_classification(pe, invoice)
 
 		if reference_no:
 			pe.reference_no = str(reference_no)[:140]
@@ -806,7 +808,9 @@ def add_payment_to_partial_invoice(invoice_name: str, payments, pos_opening_shif
 				)
 				continue
 
-			mode_of_payment = payment.get("mode_of_payment") or DEFAULT_PAYMENT_MODE
+			mode_of_payment = payment.get("mode_of_payment")
+			if not mode_of_payment:
+				frappe.throw(_("Payment method is required for every payment"))
 			payment_account = payment.get("account")
 			reference_no = payment.get("reference_no")
 

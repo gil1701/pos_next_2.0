@@ -27,6 +27,7 @@
   "allow_credit_sale",
   "allow_customer_credit_payment",
   "allow_return",
+  "allow_supplier_payments",
   "enable_electronic_invoicing",
   "allow_partial_payment",
   "use_exact_amount",
@@ -103,7 +104,7 @@
    "label": "Localization"
   },
   {
-   "description": "Select languages available in the POS language switcher. If empty, defaults to English and Arabic.",
+   "description": "Select the languages available in POS Next. Only English and Spanish are supported; if empty, both are available.",
    "fieldname": "allowed_locales",
    "fieldtype": "Table MultiSelect",
    "label": "Allowed Languages",
@@ -226,6 +227,13 @@
    "fieldname": "allow_return",
    "fieldtype": "Check",
    "label": "Allow Return"
+  },
+  {
+   "default": "0",
+   "description": "Allow POS cashiers to post ERPNext Payment Entries against supplier invoices from the active shift",
+   "fieldname": "allow_supplier_payments",
+   "fieldtype": "Check",
+   "label": "Allow Supplier Payments"
   },
   {
    "default": "0",

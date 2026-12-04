@@ -605,13 +605,13 @@ def validate_open_shift(pos_opening_shift, pos_profile):
 		frappe.throw(_("POS Opening Shift {0} does not exist").format(pos_opening_shift))
 
 	if shift.status != "Open":
-		frappe.throw(_("POS Opening Shift must be open to record or cancel an expense"))
+		frappe.throw(_("POS Opening Shift must be open to record or cancel a cash transaction"))
 
 	if shift.pos_profile != pos_profile:
 		frappe.throw(_("POS Opening Shift does not belong to the selected POS Profile"))
 
 	if shift.user != frappe.session.user:
-		frappe.throw(_("You can only manage expenses for your own open shift"))
+		frappe.throw(_("You can only manage operations for your own open shift"))
 
 	return shift
 
@@ -830,7 +830,7 @@ def validate_mode_of_payment(mode_of_payment, pos_profile, company):
 	if account_type != "Cash":
 		frappe.throw(
 			_(
-				"POS expenses can only be paid from Cash accounts. "
+				"POS cash disbursements must use Cash accounts. "
 				"Mode of Payment {0} resolves to {1} (account type: {2})."
 			).format(
 				frappe.bold(mode_of_payment),
@@ -883,7 +883,7 @@ def _resolve_payment_account(mode_of_payment, company):
 	frappe.throw(
 		_(
 			"Please set default Cash account in Mode of Payment {0} "
-			"for company {1} before recording POS expenses."
+			"for company {1} before recording POS cash transactions."
 		).format(frappe.bold(mode_of_payment), frappe.bold(company)),
 		title=_("Missing Payment Account"),
 	)

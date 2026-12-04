@@ -2,6 +2,7 @@ import { computed, ref, watch } from "vue";
 import { call } from "frappe-ui";
 import { logger } from "@/utils/logger";
 import { useToast } from "@/composables/useToast";
+import { usePOSSettingsStore } from "@/stores/posSettings";
 import {
 	qzConnected,
 	qzConnecting,
@@ -74,7 +75,6 @@ function _checkCertificateOnce() {
 			// Certificate doesn't exist yet — that's fine
 		});
 }
-_checkCertificateOnce();
 
 // Persist printer selection
 watch(selectedPrinter, (name) => {
@@ -92,6 +92,15 @@ watch(qzCertStatus, (status) => {
 // ── Composable ────────────────────────────────────────────────────────
 export function useQzTray() {
 	const { showSuccess, showError } = useToast();
+	const posSettingsStore = usePOSSettingsStore();
+
+	watch(
+		() => [posSettingsStore.isLoaded, posSettingsStore.silentPrint],
+		([isLoaded, silentPrint]) => {
+			if (isLoaded && silentPrint) _checkCertificateOnce();
+		},
+		{ immediate: true },
+	);
 
 	// ── Connection ─────────────────────────────────────────────────────
 	async function handleConnect() {

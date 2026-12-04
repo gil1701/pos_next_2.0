@@ -175,6 +175,67 @@ def create_default_settings(pos_profile):
 	return doc.as_dict()
 
 
+def _filter_pos_settings_updates(settings):
+	"""Keep only editable DocType fields and strip client-controlled metadata."""
+	meta = frappe.get_meta("POS Settings")
+	updates = {}
+
+	for field in meta.fields:
+		fieldname = field.fieldname
+		if not fieldname or fieldname == "pos_profile" or fieldname not in settings:
+			continue
+
+		value = settings[fieldname]
+		if field.fieldtype in {"Table", "Table MultiSelect"} and isinstance(value, list):
+			child_meta = frappe.get_meta(field.options)
+			child_fields = {child.fieldname for child in child_meta.fields if child.fieldname}
+			child_fields.add("name")
+			server_fields = {
+				"doctype",
+				"owner",
+				"creation",
+				"modified",
+				"modified_by",
+				"docstatus",
+				"parent",
+				"parenttype",
+				"parentfield",
+				"idx",
+			}
+			value = [
+				{
+					key: child_value
+					for key, child_value in row.items()
+					if key in child_fields and key not in server_fields
+				}
+				if isinstance(row, dict)
+				else row
+				for row in value
+			]
+
+		updates[fieldname] = value
+
+	return updates
+
+
+def _save_pos_settings(doc, updates):
+	"""Save updates, retrying once after a concurrent edit using the fresh row."""
+	if all(doc.get(fieldname) == value for fieldname, value in updates.items()):
+		return doc
+
+	doc.update(updates)
+	try:
+		doc.save()
+	except frappe.TimestampMismatchError:
+		doc.reload()
+		if all(doc.get(fieldname) == value for fieldname, value in updates.items()):
+			return doc
+		doc.update(updates)
+		doc.save()
+
+	return doc
+
+
 @frappe.whitelist()
 def update_pos_settings(pos_profile, settings):
 	"""Update POS Settings for a POS Profile"""
@@ -184,19 +245,21 @@ def update_pos_settings(pos_profile, settings):
 
 	if isinstance(settings, str):
 		settings = json.loads(settings)
+	if not isinstance(settings, dict):
+		frappe.throw(_("Invalid POS Settings payload"))
 
 	# Check if user has access to this POS Profile
 	has_access = frappe.db.exists("POS Profile User", {"parent": pos_profile, "user": frappe.session.user})
 
 	if not has_access and not frappe.has_permission("POS Settings", "write"):
 		frappe.throw(_("You don't have permission to update this POS Profile"))
+	settings = _filter_pos_settings_updates(settings)
 	# Check if settings exist
 	existing = frappe.db.exists("POS Settings", {"pos_profile": pos_profile})
 
 	if existing:
 		doc = frappe.get_doc("POS Settings", existing)
-		doc.update(settings)
-		doc.save()
+		_save_pos_settings(doc, settings)
 	else:
 		doc = frappe.new_doc("POS Settings")
 		doc.pos_profile = pos_profile

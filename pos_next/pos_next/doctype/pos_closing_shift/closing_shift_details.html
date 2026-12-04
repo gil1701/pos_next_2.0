@@ -37,12 +37,20 @@
                                                                                         {% endif %}
                                                                                 </td>
                                                                         </tr>
-									<tr>
-										<td class="text-left font-bold">{{ _('Total Quantity') }}</td>
-										<td class='text-right'>{{ data.total_quantity or '' }}</td>
-									</tr>
+                <tr>
+                    <td class="text-left font-bold">{{ _('Total Quantity') }}</td>
+                    <td class='text-right'>{{ data.total_quantity or '' }}</td>
+                </tr>
+                {% if data.total_pos_supplier_payments %}
+                <tr>
+                    <td class="text-left font-bold">{{ _('Supplier Payments (Cash Out)') }}</td>
+                    <td class='text-right'>
+                        -{{ frappe.utils.fmt_money(data.total_pos_supplier_payments, currency=company_currency or currency) }}
+                    </td>
+                </tr>
+                {% endif %}
 
-							</tbody>
+                </tbody>
 						</table>
 					</div>
 				</div>

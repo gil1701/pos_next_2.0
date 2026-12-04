@@ -4,6 +4,9 @@
 import frappe
 from frappe import translate
 
+SUPPORTED_LOCALES = frozenset({"en", "es"})
+DEFAULT_ALLOWED_LOCALES = SUPPORTED_LOCALES
+
 
 @frappe.whitelist()
 def get_app_translations(lang=None):
@@ -19,6 +22,8 @@ def get_app_translations(lang=None):
 		dict: Translation dictionary {source: translated}
 	"""
 	lang = (lang or frappe.local.lang or "en").lower()
+	if lang not in SUPPORTED_LOCALES:
+		lang = "en"
 	return {
 		**translate.get_all_translations(lang),
 		**translate.get_translations_from_apps(lang, ["pos_next"]),
@@ -43,8 +48,11 @@ def get_user_language():
 
 	# Get user's language preference
 	language = frappe.db.get_value("User", frappe.session.user, "language") or "en"
+	language = language.lower()
+	if language not in SUPPORTED_LOCALES:
+		language = "en"
 
-	return {"success": True, "locale": language.lower()}
+	return {"success": True, "locale": language}
 
 
 @frappe.whitelist()
@@ -67,7 +75,7 @@ def get_allowed_locales_from_settings():
 	Returns:
 		set: Set of allowed locale codes
 	"""
-	default_locales = {"ar", "en"}
+	default_locales = set(DEFAULT_ALLOWED_LOCALES)
 
 	try:
 		# Get the first POS Settings (or we could use a specific one based on user's profile)
@@ -76,10 +84,16 @@ def get_allowed_locales_from_settings():
 		if not pos_settings_list:
 			return default_locales
 
-		pos_settings = frappe.get_doc("POS Settings", pos_settings_list[0].name)
+		pos_settings = frappe.get_doc("POS Settings", pos_settings_list[0].get("name"))
 
 		if pos_settings.allowed_locales and len(pos_settings.allowed_locales) > 0:
-			return {row.language.lower() for row in pos_settings.allowed_locales}
+			configured = {
+				str(row.get("language")).strip().lower()
+				for row in pos_settings.allowed_locales
+				if row.get("language")
+			}
+			allowed = configured & SUPPORTED_LOCALES
+			return allowed or default_locales
 
 		return default_locales
 	except Exception:
@@ -115,6 +129,8 @@ def change_user_language(locale):
 
 	# Normalize locale to lowercase
 	locale = locale.lower()
+	if locale not in SUPPORTED_LOCALES:
+		frappe.throw(f"Locale '{locale}' is not supported", frappe.ValidationError)
 
 	allowed_locales = get_allowed_locales_from_settings()
 	if locale not in allowed_locales:

@@ -86,6 +86,7 @@
 							<Button
 								@click="saveSettings"
 								:loading="saving"
+								:disabled="saving"
 								variant="solid"
 								theme="blue"
 							>
@@ -705,6 +706,11 @@
 												:description="__('Enable product returns')"
 											/>
 											<CheckboxField
+												v-model="settings.allow_supplier_payments"
+												:label="__('Allow Supplier Payments')"
+												:description="__('Allow cashiers to pay submitted Purchase Invoices from the active POS shift')"
+											/>
+											<CheckboxField
 												:model-value="settings.enable_electronic_invoicing"
 												@update:model-value="handleElectronicInvoicingChange"
 												:label="__('Enable Electronic Invoicing (DGII)')"
@@ -1195,6 +1201,8 @@ import SelectField from "@/components/settings/SelectField.vue";
 import { useToast } from "@/composables/useToast";
 import { Button, call, createResource } from "frappe-ui";
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import { normalizeDgiiEncfStatus } from "@/utils/dgiiEcfStatus";
+import { clonePosSettings, getChangedPosSettings } from "@/utils/posSettingsDiff";
 import { getSectionHeaderClasses, getSubsectionClasses, icons } from "./settingsConfig";
 import { offlineWorker } from "@/utils/offline/workerClient";
 import { logger } from "@/utils/logger";
@@ -1221,6 +1229,7 @@ const show = ref(props.modelValue);
 const activeTab = ref("stock");
 const loading = ref(true);
 const saving = ref(false);
+const originalSettings = ref(null);
 const warehousesList = ref([]);
 const selectedWarehouse = ref(props.currentWarehouse || "");
 const settings = ref({
@@ -1235,6 +1244,7 @@ const settings = ref({
 	disable_rounded_total: 1,
 	allow_credit_sale: 0,
 	allow_return: 0,
+	allow_supplier_payments: 0,
 	enable_electronic_invoicing: 0,
 	allow_write_off_change: 0,
 	allow_partial_payment: 0,
@@ -1340,6 +1350,7 @@ const settingsResource = createResource({
 		if (data) {
 			Object.assign(settings.value, data);
 			settings.value.pos_profile = props.posProfile;
+			originalSettings.value = clonePosSettings(settings.value);
 			// Store original value
 			originalAllowNegativeStock.value = data.allow_negative_stock;
 			originalElectronicInvoicing.value = data.enable_electronic_invoicing ?? 0;
@@ -1459,7 +1470,7 @@ async function checkDgiiEncfInstallation({ notify = true } = {}) {
 			"pos_next.pos_next.doctype.pos_settings.pos_settings.check_dgii_encf_installation",
 			{ pos_profile: props.posProfile }
 		);
-		const status = result?.message || result || {};
+		const status = normalizeDgiiEncfStatus(result);
 		dgiiEncfInstalled.value = Boolean(status.installed);
 		dgiiEncfGlobalEnabled.value = Boolean(status.global_enabled ?? status.enabled);
 		if (dgiiEncfInstalled.value && dgiiEncfGlobalEnabled.value) {
@@ -1491,6 +1502,7 @@ async function checkDgiiEncfInstallation({ notify = true } = {}) {
 }
 
 async function saveSettings() {
+	if (saving.value) return;
 	if (!props.posProfile) {
 		showError(__("POS Profile not found"));
 		return;
@@ -1525,20 +1537,24 @@ async function saveSettings() {
 		...settings.value,
 		warehouse: oldWarehouse, // Include warehouse in change detection
 	};
+	const settingsUpdates = getChangedPosSettings(settings.value, originalSettings.value);
 
 	try {
-		// Save POS Settings (without warehouse)
-		const result = await call(
-			"pos_next.pos_next.doctype.pos_settings.pos_settings.update_pos_settings",
-			{
-				pos_profile: props.posProfile,
-				settings: settings.value,
-			}
-		);
+		// Send only edited fields so concurrent changes in the Desk form are preserved.
+		const result = Object.keys(settingsUpdates).length
+			? await call(
+					"pos_next.pos_next.doctype.pos_settings.pos_settings.update_pos_settings",
+					{
+						pos_profile: props.posProfile,
+						settings: settingsUpdates,
+					},
+				)
+			: settings.value;
 
 		if (result) {
 			Object.assign(settings.value, result);
 			settings.value.pos_profile = props.posProfile;
+			originalSettings.value = clonePosSettings(settings.value);
 			// Update original values after successful save
 			originalAllowNegativeStock.value = result.allow_negative_stock;
 			originalElectronicInvoicing.value = result.enable_electronic_invoicing ?? 0;

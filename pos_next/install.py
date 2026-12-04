@@ -17,6 +17,7 @@ from pathlib import Path
 import frappe
 
 from pos_next.permission_sync import sync_permission_matrix
+from pos_next.api.dgii_payments import MODE_OF_PAYMENT_FIELD, PAYMENT_METHOD_OPTIONS
 
 # Configure logger
 logger = logging.getLogger(__name__)
@@ -29,6 +30,8 @@ def after_install():
 		log_message("POS Next: Running post-install setup", level="info")
 		ensure_ecf_dependency_setting()
 		ensure_customer_dgii_fields()
+		ensure_dgii_payment_classification_fields()
+		ensure_pos_supplier_payment_fields()
 		ensure_dgii_registry_sync_defaults()
 
 		# Load the app-owned print formats before assigning them to POS Profiles.
@@ -62,6 +65,8 @@ def after_sync():
 	"""Apply POS permissions after Frappe has imported app fixtures."""
 	sync_permission_matrix()
 	ensure_ecf_dependency_setting()
+	ensure_dgii_payment_classification_fields()
+	ensure_pos_supplier_payment_fields()
 	frappe.clear_cache()
 
 
@@ -76,6 +81,8 @@ def after_migrate():
 		sync_permission_matrix()
 		ensure_ecf_dependency_setting()
 		ensure_customer_dgii_fields()
+		ensure_dgii_payment_classification_fields()
+		ensure_pos_supplier_payment_fields()
 		ensure_dgii_registry_sync_defaults()
 		sync_print_formats()
 
@@ -190,6 +197,126 @@ def ensure_customer_dgii_fields():
 					"insert_after": "custom_dgii_tax_regime",
 					"read_only": 1,
 					"no_copy": 1,
+				},
+			],
+		},
+		update=True,
+	)
+
+
+def ensure_dgii_payment_classification_fields():
+	"""Install the configurable Mode of Payment mapping and POS payment-row field."""
+	if not frappe.db.exists("DocType", "Mode of Payment") or not frappe.db.exists(
+		"DocType", "Sales Invoice Payment"
+	):
+		return
+
+	from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
+
+	options = "\n".join(PAYMENT_METHOD_OPTIONS)
+	create_custom_fields(
+		{
+			"Mode of Payment": [
+				{
+					"fieldname": MODE_OF_PAYMENT_FIELD,
+					"fieldtype": "Select",
+					"label": "DGII Payment Method",
+					"options": options,
+					"insert_after": "type",
+					"description": "Explicit payment category used by DGII fiscal reports.",
+					"module": "POS Next",
+				}
+			],
+			"Sales Invoice Payment": [
+				{
+					"fieldname": "dgii_payment_method",
+					"fieldtype": "Select",
+					"label": "DGII Payment Method",
+					"options": options,
+					"insert_after": "mode_of_payment",
+					"read_only": 1,
+					"no_copy": 1,
+					"description": "Snapshot of the mapped DGII category for this POS payment row.",
+					"module": "POS Next",
+				}
+			],
+		},
+		update=True,
+	)
+
+
+def ensure_pos_supplier_payment_fields():
+	"""Add traceability fields to Payment Entry for POS cash payments to suppliers."""
+	if not frappe.db.exists("DocType", "Payment Entry"):
+		return
+
+	from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
+
+	create_custom_fields(
+		{
+			"Payment Entry": [
+				{
+					"fieldname": "posa_pos_supplier_payment_section",
+					"fieldtype": "Section Break",
+					"label": "POS Next Audit Trail",
+					"insert_after": "mode_of_payment",
+					"collapsible": 1,
+					"module": "POS Next",
+				},
+				{
+					"fieldname": "posa_is_pos_supplier_payment",
+					"fieldtype": "Check",
+					"label": "Paid through POS Next",
+					"default": "0",
+					"read_only": 1,
+					"hidden": 0,
+					"no_copy": 1,
+					"insert_after": "posa_pos_supplier_payment_section",
+					"module": "POS Next",
+				},
+				{
+					"fieldname": "posa_pos_opening_shift",
+					"fieldtype": "Link",
+					"label": "POS Opening Shift",
+					"options": "POS Opening Shift",
+					"read_only": 1,
+					"hidden": 0,
+					"no_copy": 1,
+					"insert_after": "posa_is_pos_supplier_payment",
+					"module": "POS Next",
+				},
+				{
+					"fieldname": "posa_pos_profile",
+					"fieldtype": "Link",
+					"label": "POS Profile",
+					"options": "POS Profile",
+					"read_only": 1,
+					"hidden": 0,
+					"no_copy": 1,
+					"insert_after": "posa_pos_opening_shift",
+					"module": "POS Next",
+				},
+				{
+					"fieldname": "posa_supplier_invoice",
+					"fieldtype": "Link",
+					"label": "POS Supplier Invoice",
+					"options": "Purchase Invoice",
+					"read_only": 1,
+					"hidden": 0,
+					"no_copy": 1,
+					"insert_after": "posa_pos_profile",
+					"module": "POS Next",
+				},
+				{
+					"fieldname": "posa_pos_supplier_payment_id",
+					"fieldtype": "Data",
+					"label": "POS Supplier Payment Request ID",
+					"unique": 1,
+					"read_only": 1,
+					"hidden": 1,
+					"no_copy": 1,
+					"insert_after": "posa_supplier_invoice",
+					"module": "POS Next",
 				},
 			],
 		},

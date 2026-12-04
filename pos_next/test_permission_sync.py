@@ -90,6 +90,54 @@ class TestPermissionSyncPlan(unittest.TestCase):
 			}
 			self.assertIn("sync_permission_matrix", called_functions)
 
+	def test_install_lifecycle_keeps_app_setup_automated(self):
+		app_dir = Path(__file__).parent
+		hooks_tree = ast.parse((app_dir / "hooks.py").read_text(encoding="utf-8"))
+		hook_values = {}
+		for node in hooks_tree.body:
+			if isinstance(node, ast.Assign):
+				for target in node.targets:
+					if isinstance(target, ast.Name) and target.id in {
+						"after_install",
+						"after_sync",
+						"after_migrate",
+					}:
+						hook_values[target.id] = ast.literal_eval(node.value)
+
+		self.assertEqual(hook_values.get("after_install"), "pos_next.install.after_install")
+		self.assertEqual(hook_values.get("after_sync"), "pos_next.install.after_sync")
+		self.assertEqual(hook_values.get("after_migrate"), "pos_next.install.after_migrate")
+
+		install_tree = ast.parse((app_dir / "install.py").read_text(encoding="utf-8"))
+		functions = {
+			node.name: node for node in install_tree.body if isinstance(node, ast.FunctionDef)
+		}
+		calls_by_hook = {
+			hook_name: {
+				node.func.id
+				for node in ast.walk(functions[hook_name])
+				if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+			}
+			for hook_name in ("after_install", "after_sync", "after_migrate")
+		}
+
+		for setup_function in (
+			"ensure_ecf_dependency_setting",
+			"ensure_customer_dgii_fields",
+			"ensure_dgii_payment_classification_fields",
+			"ensure_dgii_registry_sync_defaults",
+			"sync_print_formats",
+			"setup_default_print_format",
+		):
+			with self.subTest(hook="after_install", setup=setup_function):
+				self.assertIn(setup_function, calls_by_hook["after_install"])
+				self.assertIn(setup_function, calls_by_hook["after_migrate"])
+
+		self.assertIn("sync_permission_matrix", calls_by_hook["after_sync"])
+		self.assertIn("ensure_ecf_dependency_setting", calls_by_hook["after_sync"])
+		self.assertIn("sync_permission_matrix", calls_by_hook["after_migrate"])
+		self.assertIn("reclaim_pos_settings_doctype", calls_by_hook["after_migrate"])
+
 
 if __name__ == "__main__":
 	unittest.main()

@@ -24,6 +24,9 @@
   "section_break_pos_expenses",
   "pos_expenses",
   "total_pos_expenses",
+  "section_break_pos_supplier_payments",
+  "pos_supplier_payments",
+  "total_pos_supplier_payments",
   "section_break_if3m1",
   "payment_reconciliation_details",
   "section_break_11",
@@ -231,6 +234,25 @@
    "fieldname": "total_pos_expenses",
    "fieldtype": "Currency",
    "label": "Total POS Expenses",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_break_pos_supplier_payments",
+   "fieldtype": "Section Break",
+   "label": "Supplier Invoice Payments"
+  },
+  {
+   "fieldname": "pos_supplier_payments",
+   "fieldtype": "Table",
+   "label": "Supplier Invoice Payments",
+   "options": "POS Closing Shift Supplier Payment",
+   "read_only": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "total_pos_supplier_payments",
+   "fieldtype": "Currency",
+   "label": "Total Supplier Payments",
    "read_only": 1
   },
   {

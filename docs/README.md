@@ -4,6 +4,12 @@ Welcome to the POS Next documentation directory. This folder contains comprehens
 
 ## 📚 Available Documentation
 
+### Deployment
+- **[DEPLOYMENT.md](DEPLOYMENT.md)** - Replicate the versioned POS Next implementation in another ERPNext site
+  - Installation and migration hooks
+  - Deployment commands and post-deployment checks
+  - Site-specific configuration and data that must not be copied
+
 ### User Guides
 - **[LOCALIZATION.md](LOCALIZATION.md)** - Language settings guide
   - Configuring allowed languages
@@ -22,6 +28,8 @@ Welcome to the POS Next documentation directory. This folder contains comprehens
 
 ### Architecture
 - **[ERPNext Permission Matrix Skill](skills/erpnext-permission-matrix/SKILL.md)** - Reusable checklist for additive `Custom DocPerm` synchronization, installation hooks, and regression verification.
+- **[DGII payment classification](DGII_PAYMENT_CLASSIFICATION.md)** - Payment sources, per-method mapping, and the coordinated 607 reader contract.
+- **[POS supplier payments](POS_SUPPLIER_PAYMENTS.md)** - Standard ERPNext payments against supplier invoices and shift cash reconciliation.
 
 - **[STARTUP_SEQUENCE.md](STARTUP_SEQUENCE.md)** - Application initialization flow
   - PWA service worker registration
@@ -94,6 +102,9 @@ yarn build
 ```
 docs/
 ├── README.md                        # This file
+├── DEPLOYMENT.md                    # Installation, migration, and site replication guide
+├── DGII_PAYMENT_CLASSIFICATION.md   # POS payment mapping and DGII 607 integration contract
+├── POS_SUPPLIER_PAYMENTS.md         # Supplier payments from POS and accounting/reconciliation behavior
 ├── LOCALIZATION.md                  # Language settings user guide
 ├── OFFERS_AND_PROMOTIONS.md         # Offers and promotions system
 ├── OFFLINE_SYNC.md                  # Offline invoice sync system

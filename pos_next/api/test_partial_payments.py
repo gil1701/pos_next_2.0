@@ -22,6 +22,9 @@ class TestShiftTaggedPartialPayments(unittest.TestCase):
 		self.frappe_patch = patch("pos_next.api.partial_payments.frappe")
 		self.mock_frappe = self.frappe_patch.start()
 		self.addCleanup(self.frappe_patch.stop)
+		self.translation_patch = patch("pos_next.api.partial_payments._", side_effect=lambda message: message)
+		self.translation_patch.start()
+		self.addCleanup(self.translation_patch.stop)
 		self.mock_frappe.DoesNotExistError = frappe.DoesNotExistError
 		self.mock_frappe.ValidationError = frappe.ValidationError
 		self.mock_frappe.get_doc.return_value = self.invoice
@@ -33,6 +36,17 @@ class TestShiftTaggedPartialPayments(unittest.TestCase):
 		)
 		self.get_payment_entry = self.payment_patch.start()
 		self.addCleanup(self.payment_patch.stop)
+		self.classification_patch = patch(
+			"pos_next.api.dgii_payments.apply_payment_entry_classification"
+		)
+		self.apply_classification = self.classification_patch.start()
+		self.addCleanup(self.classification_patch.stop)
+		self.apply_classification.side_effect = lambda pe, invoice: setattr(
+			pe, "dgii_payment_method", "Efectivo"
+		)
+		self.payment_entry.insert.side_effect = lambda: self.assertEqual(
+			self.payment_entry.dgii_payment_method, "Efectivo"
+		)
 
 	def pay(self, shift, shift_record):
 		def exists(doctype, filters):
@@ -42,7 +56,12 @@ class TestShiftTaggedPartialPayments(unittest.TestCase):
 
 		self.mock_frappe.db.exists.side_effect = exists
 		return create_payment_entry(
-			"INV-1", 100, payment_account="Cash Account", posting_date="2026-01-02", pos_opening_shift=shift
+			"INV-1",
+			100,
+			mode_of_payment="Cash",
+			payment_account="Cash Account",
+			posting_date="2026-01-02",
+			pos_opening_shift=shift,
 		)
 
 	def test_open_cashier_shift_is_found_by_closing(self):
@@ -55,6 +74,7 @@ class TestShiftTaggedPartialPayments(unittest.TestCase):
 		self.get_payment_entry.assert_called_once()
 		self.payment_entry.insert.assert_called_once()
 		self.payment_entry.submit.assert_called_once()
+		self.apply_classification.assert_called_once_with(self.payment_entry, self.invoice)
 
 		with patch(
 			"pos_next.pos_next.doctype.pos_closing_shift.pos_closing_shift.frappe.get_all",
@@ -87,3 +107,12 @@ class TestShiftTaggedPartialPayments(unittest.TestCase):
 		result = self.pay(None, None)
 		self.assertEqual(result, "PAY-1")
 		self.assertEqual(self.payment_entry.reference_no, "POS-INV-1")
+
+	def test_missing_payment_mode_is_rejected_without_defaulting_to_cash(self):
+		def reject(message):
+			raise ValueError(message)
+
+		self.mock_frappe.throw.side_effect = reject
+		with self.assertRaisesRegex(ValueError, "Payment method is required"):
+			create_payment_entry("INV-1", 100, mode_of_payment="")
+		self.mock_frappe.get_doc.assert_not_called()

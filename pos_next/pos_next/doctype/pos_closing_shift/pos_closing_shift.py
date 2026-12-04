@@ -486,6 +486,7 @@ def _process_invoice(invoice, invoice_field, company_currency, cash_mode, paymen
 		{
 			invoice_field: invoice.name,
 			"posting_date": invoice.posting_date,
+			"posting_time": invoice.get("posting_time"),
 			"grand_total": base_grand_total,
 			"transaction_currency": invoice.get("currency") or company_currency,
 			"transaction_amount": flt(invoice.get("grand_total")),
@@ -553,11 +554,16 @@ def _process_invoice(invoice, invoice_field, company_currency, cash_mode, paymen
 
 @frappe.whitelist()
 def make_closing_shift_from_opening(opening_shift):
+	return _make_closing_shift_from_opening(opening_shift, submit_printed=True)
+
+
+def _make_closing_shift_from_opening(opening_shift, submit_printed):
 	opening_shift = json.loads(opening_shift)
 	doctype = "Sales Invoice"
 	invoice_field = "sales_invoice"
 
-	submit_printed_invoices(opening_shift.get("name"), doctype)
+	if submit_printed:
+		submit_printed_invoices(opening_shift.get("name"), doctype)
 
 	# Initialize closing shift document
 	closing_shift = frappe.new_doc("POS Closing Shift")
@@ -652,8 +658,35 @@ def make_closing_shift_from_opening(opening_shift):
 		)
 		_aggregate_payment(payments, expense.mode_of_payment, -expense_amount)
 
+	# Process supplier bills paid from the drawer. These are Payment Entries,
+	# not expenses: they reduce cash and Accounts Payable without debiting P&L.
+	from pos_next.api.supplier_payments import get_pos_supplier_payments
+
+	supplier_payments_table = []
+	supplier_payments_total = 0
+	supplier_payment_by_mode = defaultdict(float)
+	for supplier_payment in get_pos_supplier_payments(opening_shift.get("name")):
+		payment_amount = flt(supplier_payment.amount)
+		supplier_payments_total += payment_amount
+		supplier_payment_by_mode[supplier_payment.mode_of_payment] += payment_amount
+		supplier_payments_table.append(
+			frappe._dict(
+				{
+					"payment_entry": supplier_payment.payment_entry,
+					"purchase_invoice": supplier_payment.purchase_invoice,
+					"supplier": supplier_payment.supplier,
+					"amount": payment_amount,
+					"mode_of_payment": supplier_payment.mode_of_payment,
+					"cashier": supplier_payment.cashier,
+					"remarks": supplier_payment.remarks,
+				}
+			)
+		)
+		_aggregate_payment(payments, supplier_payment.mode_of_payment, -payment_amount)
+
 	for pay in payments:
 		pay.expense_amount = expense_by_mode.get(pay.mode_of_payment, 0)
+		pay.supplier_payment_amount = supplier_payment_by_mode.get(pay.mode_of_payment, 0)
 
 	# Update closing shift with totals
 	closing_shift.grand_total = summary["grand_total"]
@@ -662,6 +695,7 @@ def make_closing_shift_from_opening(opening_shift):
 	closing_shift.collected_amount = summary["collected_total"]
 	closing_shift.outstanding_total = summary["outstanding_total"]
 	closing_shift.total_pos_expenses = expenses_total
+	closing_shift.total_pos_supplier_payments = supplier_payments_total
 
 	# Set child tables (without return info - that's for display only)
 	closing_shift.set(
@@ -670,7 +704,13 @@ def make_closing_shift_from_opening(opening_shift):
 			{
 				k: v
 				for k, v in txn.items()
-				if k not in ("is_return", "return_against", "collected_amount", "outstanding_amount")
+				if k not in (
+					"is_return",
+					"return_against",
+					"collected_amount",
+					"outstanding_amount",
+					"posting_time",
+				)
 			}
 			for txn in pos_transactions
 		],
@@ -679,6 +719,7 @@ def make_closing_shift_from_opening(opening_shift):
 	closing_shift.set("taxes", taxes)
 	closing_shift.set("pos_payments", pos_payments_table)
 	closing_shift.set("pos_expenses", pos_expenses_table)
+	closing_shift.set("pos_supplier_payments", supplier_payments_table)
 
 	# Build response with display-only fields
 	result = closing_shift.as_dict()
@@ -691,6 +732,9 @@ def make_closing_shift_from_opening(opening_shift):
 			"expenses_total": expenses_total,
 			"expenses_count": len(pos_expenses_table),
 			"pos_expenses": pos_expenses_table,
+			"supplier_payments_total": supplier_payments_total,
+			"supplier_payments_count": len(supplier_payments_table),
+			"pos_supplier_payments": supplier_payments_table,
 			"pos_transactions": pos_transactions,  # Include return info for display
 		}
 	)
@@ -701,7 +745,32 @@ def make_closing_shift_from_opening(opening_shift):
 @frappe.whitelist()
 def submit_closing_shift(closing_shift):
 	closing_shift = json.loads(closing_shift)
-	payment_reconciliation = closing_shift.get("payment_reconciliation") or []
+	opening_shift_name = closing_shift.get("pos_opening_shift")
+	if not opening_shift_name:
+		frappe.throw(_("POS Opening Shift is required to close the shift"))
+
+	# Recalculate all financial values on the server immediately before saving.
+	# Only the cashier's counted amounts are accepted from the browser.
+	opening_shift = frappe.get_doc("POS Opening Shift", opening_shift_name)
+	server_data = _make_closing_shift_from_opening(
+		json.dumps(opening_shift.as_dict(), default=str), submit_printed=False
+	)
+	client_rows = closing_shift.get("payment_reconciliation") or []
+	client_by_mode = {row.get("mode_of_payment"): row for row in client_rows}
+	if len(client_by_mode) != len(client_rows):
+		frappe.throw(_("Payment methods must not be duplicated in the closing reconciliation"))
+
+	server_rows = server_data.get("payment_reconciliation") or []
+	server_modes = {row.get("mode_of_payment") for row in server_rows}
+	if set(client_by_mode) - server_modes:
+		frappe.throw(_("Payment methods changed during closing. Refresh the shift data and count again."))
+	for payment in server_rows:
+		counted = client_by_mode.get(payment.get("mode_of_payment"))
+		if counted:
+			payment["closing_amount"] = counted.get("closing_amount")
+			payment["_touched"] = counted.get("_touched")
+
+	payment_reconciliation = server_rows
 	unconfirmed_modes = _get_unconfirmed_payment_modes(payment_reconciliation)
 	if unconfirmed_modes:
 		frappe.throw(
@@ -710,8 +779,8 @@ def submit_closing_shift(closing_shift):
 		)
 	for payment in payment_reconciliation:
 		payment.pop("_touched", None)
-	closing_shift["payment_reconciliation"] = payment_reconciliation
-	closing_shift_doc = frappe.get_doc(closing_shift)
+	server_data["payment_reconciliation"] = payment_reconciliation
+	closing_shift_doc = frappe.get_doc(server_data)
 	closing_shift_doc.flags.ignore_permissions = True
 	closing_shift_doc.save()
 	closing_shift_doc.submit()

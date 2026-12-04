@@ -93,6 +93,43 @@
 							</div>
 
 							<div
+								v-if="allowSupplierPayments"
+								class="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-emerald-200 bg-emerald-50 p-4"
+							>
+								<div class="min-w-0 flex-1 text-start">
+									<h3 class="text-sm font-semibold text-emerald-900">
+										{{ __("Supplier Payments") }}
+									</h3>
+									<p class="mt-1 text-xs text-emerald-800">
+										{{
+											__(
+												"This posts an ERPNext Payment Entry against Accounts Payable and reduces the selected cash account. It is not a POS expense."
+											)
+										}}
+									</p>
+								</div>
+								<div class="flex flex-wrap gap-2">
+									<Button
+										variant="subtle"
+										icon-left="list"
+										:disabled="isBusy || isOffline"
+										@click="supplierPaymentsListDialogOpen = true"
+									>
+										{{ __("View Supplier Payments") }}
+									</Button>
+									<Button
+										variant="solid"
+										theme="blue"
+										icon-left="credit-card"
+										:disabled="isBusy"
+										@click="supplierPaymentDialogOpen = true"
+									>
+										{{ __("Pay Supplier Invoice") }}
+									</Button>
+								</div>
+							</div>
+
+							<div
 								v-if="pendingAttachJournalEntry"
 								class="bg-amber-50 border border-amber-200 rounded-lg p-4 flex items-start gap-3"
 							>
@@ -776,10 +813,28 @@
 			</div>
 		</template>
 	</Dialog>
+
+	<SupplierPaymentDialog
+		v-model="supplierPaymentDialogOpen"
+		:pos-profile="posProfile"
+		:pos-opening-shift="posOpeningShift"
+		:currency="currency"
+		:is-offline="isOffline"
+		@payment-created="handleSupplierPaymentCreated"
+	/>
+	<SupplierPaymentsListDialog
+		v-model="supplierPaymentsListDialogOpen"
+		:pos-profile="posProfile"
+		:pos-opening-shift="posOpeningShift"
+		:currency="currency"
+		:is-offline="isOffline"
+	/>
 </template>
 
 <script setup>
 import AutocompleteSelect from "@/components/common/AutocompleteSelect.vue";
+import SupplierPaymentDialog from "@/components/sale/SupplierPaymentDialog.vue";
+import SupplierPaymentsListDialog from "@/components/sale/SupplierPaymentsListDialog.vue";
 import { useAuthorization } from "@/composables/useAuthorization";
 import { useOfflineStatus } from "@/composables/useOfflineStatus";
 import { useToast } from "@/composables/useToast";
@@ -826,13 +881,22 @@ const props = defineProps({
 	 * Must match the JE booking basis — not POS Profile.currency.
 	 */
 	currency: String,
+	allowSupplierPayments: {
+		type: Boolean,
+		default: false,
+	},
 	maximumExpenseAmount: {
 		type: Number,
 		default: 0,
 	},
 });
 
-const emit = defineEmits(["update:modelValue", "expense-created", "expense-cancelled"]);
+const emit = defineEmits([
+	"update:modelValue",
+	"expense-created",
+	"expense-cancelled",
+	"supplier-payment-created",
+]);
 
 const { showSuccess, showWarning, showError } = useToast();
 const { isOffline } = useOfflineStatus();
@@ -906,6 +970,8 @@ const fileInput = ref(null);
 const offlineDialogCache = ref(null);
 const pendingExpenses = ref([]);
 const dialogLoading = ref(false);
+const supplierPaymentDialogOpen = ref(false);
+const supplierPaymentsListDialogOpen = ref(false);
 /** Idempotency key for online submit; reminted only when the form is cleared for a new fill. */
 const currentOfflineId = ref(generateOfflineExpenseId());
 let accountSearchTimer = null;
@@ -1042,6 +1108,10 @@ const dialogDataResource = createResource({
 			error?.messages?.[0] || error?.message || __("Unable to load expense data");
 	},
 });
+
+function handleSupplierPaymentCreated(payment) {
+	emit("supplier-payment-created", payment);
+}
 
 const accountSearchQuery = ref("");
 

@@ -1,6 +1,8 @@
 """Tests for parsing the DGII taxpayer registry export."""
 
+import json
 import unittest
+from pathlib import Path
 from unittest.mock import Mock, patch
 
 from pos_next.api.dgii import (
@@ -18,6 +20,22 @@ from pos_next.dgii_registry import (
 
 
 class TestDGIIRegistryParser(unittest.TestCase):
+	def test_taxpayer_doctype_searches_by_name_and_tax_id(self):
+		doctype_path = (
+			Path(__file__).parent
+			/ "pos_next"
+			/ "doctype"
+			/ "pos_dgii_taxpayer"
+			/ "pos_dgii_taxpayer.json"
+		)
+		doctype = json.loads(doctype_path.read_text())
+
+		self.assertEqual(doctype["title_field"], "legal_name")
+		self.assertEqual(
+			doctype["search_fields"].split(","),
+			["legal_name", "trade_name", "tax_id"],
+		)
+
 	def test_has_doctype_recognizes_single_doctypes_without_tables(self):
 		fake_frappe = Mock()
 		fake_frappe.db.exists.return_value = True

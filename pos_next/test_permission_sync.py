@@ -6,6 +6,7 @@ from pos_next.permission_sync import (
 	MANAGED_PERMISSION_PREFIX,
 	build_permission_sync_plan,
 )
+from pos_next.install_guard import is_legacy_erpnext_pos_settings
 
 
 class TestPermissionSyncPlan(unittest.TestCase):
@@ -137,6 +138,62 @@ class TestPermissionSyncPlan(unittest.TestCase):
 		self.assertIn("ensure_ecf_dependency_setting", calls_by_hook["after_sync"])
 		self.assertIn("sync_permission_matrix", calls_by_hook["after_migrate"])
 		self.assertIn("reclaim_pos_settings_doctype", calls_by_hook["after_migrate"])
+
+	def test_install_requires_erpnext_and_does_not_import_custom_docperms_as_fixtures(self):
+		app_dir = Path(__file__).parent
+		hooks_tree = ast.parse((app_dir / "hooks.py").read_text(encoding="utf-8"))
+		hook_values = {}
+		for node in hooks_tree.body:
+			if isinstance(node, ast.Assign):
+				for target in node.targets:
+					if isinstance(target, ast.Name) and target.id in {"required_apps", "fixtures"}:
+						hook_values[target.id] = ast.literal_eval(node.value)
+
+		self.assertEqual(hook_values.get("required_apps"), ["erpnext"])
+		self.assertNotIn(
+			"Custom DocPerm",
+			[row.get("dt") for row in hook_values.get("fixtures", [])],
+		)
+
+	def test_pos_settings_reclaim_guard_only_accepts_erpnext_single(self):
+		self.assertTrue(is_legacy_erpnext_pos_settings("Accounts", 1))
+		self.assertTrue(is_legacy_erpnext_pos_settings("Accounts", "1"))
+		self.assertFalse(is_legacy_erpnext_pos_settings("Accounts", 0))
+		self.assertFalse(is_legacy_erpnext_pos_settings("Custom App", 1))
+
+		install_tree = ast.parse((Path(__file__).parent / "install.py").read_text(encoding="utf-8"))
+		reclaim = next(
+			node
+			for node in install_tree.body
+			if isinstance(node, ast.FunctionDef) and node.name == "reclaim_pos_settings_doctype"
+		)
+		guard_index = next(
+			index
+			for index, node in enumerate(reclaim.body)
+			if any(
+				isinstance(child, ast.Call)
+				and isinstance(child.func, ast.Name)
+				and child.func.id == "is_legacy_erpnext_pos_settings"
+				for child in ast.walk(node)
+			)
+		)
+		drop_index = next(
+			index
+			for index, node in enumerate(reclaim.body)
+			if any(
+				isinstance(child, ast.Call)
+				and isinstance(child.func, ast.Attribute)
+				and child.func.attr == "sql"
+				and any(
+					isinstance(argument, ast.Constant)
+					and isinstance(argument.value, str)
+					and "DROP TABLE" in argument.value
+					for argument in child.args
+				)
+				for child in ast.walk(node)
+			)
+		)
+		self.assertLess(guard_index, drop_index)
 
 
 if __name__ == "__main__":

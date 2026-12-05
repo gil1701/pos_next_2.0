@@ -18,7 +18,7 @@ En los recibos, si no hay descuento se imprime el precio efectivo de la línea (
 ## Qué automatizan los hooks
 
 - `after_install` prepara campos DGII opcionales de `Customer`, valores iniciales del padrón, formatos de impresión, formato predeterminado para perfiles que todavía no tienen uno y caché. Si la actualización automática del padrón está habilitada, encola su primera descarga.
-- `after_sync` sincroniza los permisos después de importar los fixtures de roles y aplica la protección de dependencia de `dgii_encf`. Esto evita que una fila `Custom DocPerm` de POS Next sustituya en la metadata del navegador los roles estándar de ERPNext y mantiene e-CF pausado si falta la app requerida.
+- `required_apps` instala ERPNext antes que POS Next. `after_sync` sincroniza los permisos después de importar los fixtures de roles y aplica la protección de dependencia de `dgii_encf`. Esto evita que una fila `Custom DocPerm` de POS Next sustituya en la metadata del navegador los roles estándar de ERPNext y mantiene e-CF pausado si falta la app requerida.
 - `after_migrate` repite las sincronizaciones necesarias: permisos, compatibilidad del interruptor e-CF, campos DGII, estado inicial del padrón, formatos de impresión y formato predeterminado. También resuelve la colisión del DocType `POS Settings` con el DocType Single de ERPNext.
 - `bench build --app pos_next` compila el frontend; no se ejecuta dentro de los hooks de instalación porque requiere el runtime de Node/Yarn del entorno de despliegue.
 
@@ -57,7 +57,7 @@ bench restart
 
 Los hooks instalan esquema y comportamientos, pero no replican los datos de negocio del sitio de prueba. Configura en el sitio destino:
 
-1. Empresas, perfiles POS y sus usuarios; asigna cada usuario al perfil en su tabla **Users**.
+1. Empresas, perfiles POS y sus usuarios; asigna cada usuario al perfil en su tabla **Users**. Las opciones de caja son deliberadas por perfil: por ejemplo, **Allow POS Expenses** permanece desactivada hasta que un administrador la habilite y configure el límite/cuentas correspondientes.
 2. Cuentas, almacenes, listas de precios, plantillas de impuestos, grupos/territorios y demás datos base de ERPNext.
 3. Si se usará e-CF: instala y migra `dgii_encf`; habilita la facturación global en `ECF Settings` para cada empresa; configura secuencias autorizadas, ambiente, certificados y demás credenciales en `dgii_encf`; verifica/importa el padrón DGII; luego pulsa **Verify dgii_encf** y activa el ajuste local en `POS Settings`.
 4. Configura QZ Tray y su certificado en cada estación que necesite impresión silenciosa. La impresión por diálogo del navegador no requiere QZ Tray.

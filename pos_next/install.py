@@ -18,6 +18,7 @@ import frappe
 
 from pos_next.permission_sync import sync_permission_matrix
 from pos_next.api.dgii_payments import MODE_OF_PAYMENT_FIELD, PAYMENT_METHOD_OPTIONS
+from pos_next.install_guard import is_legacy_erpnext_pos_settings
 
 # Configure logger
 logger = logging.getLogger(__name__)
@@ -602,6 +603,11 @@ def reclaim_pos_settings_doctype(quiet=False):
 		if not quiet:
 			log_message("POS Settings already owned by POS Next, nothing to reclaim", level="info")
 		return
+	if not row or not is_legacy_erpnext_pos_settings(row.module, row.issingle):
+		frappe.throw(
+			"Refusing to replace POS Settings because its metadata does not match the expected ERPNext Single DocType. "
+			"Review the DocType ownership before migrating."
+		)
 
 	if not quiet:
 		log_message(

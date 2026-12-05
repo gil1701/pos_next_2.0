@@ -19,6 +19,13 @@ POS Next can post an ERPNext `Payment Entry` against a submitted `Purchase Invoi
 4. With an open shift, open **POS Expense** and choose **Pay Supplier Invoice** (also available from the POS actions menu). Select a submitted invoice with a positive outstanding balance, choose a cash method, enter the amount and post it.
 5. Review the Payment Entry's **POS Next Audit Trail** section for its POS marker, profile, opening shift and Purchase Invoice reference. Its Remarks field also contains a stable `POS NEXT SUPPLIER PAYMENT` audit marker. The supplier-payment section of the shift closing reconciliation lists the cash outflow separately from POS expenses.
 
+## Correcting payments
+
+- Only the `Administrator` account or a user with the `System Manager` role can edit or cancel POS expenses and POS Next supplier payments. The server enforces this for every request; hiding buttons in the interface is not the security boundary.
+- Editing does not overwrite a submitted accounting document. POS Next cancels the original entry and posts a replacement linked to the same shift and (for supplier payments) Purchase Invoice. The cancelled document, references and audit remarks remain available in ERPNext.
+- POS expense corrections require the profile's **Allow Cancel POS Expense** setting and any configured authorization gate. Corrections are online-only and are available only while the original POS shift is open.
+- Supplier-payment cancellation/editing applies only to submitted Payment Entries marked as POS Next supplier payments for the specified profile and shift. ERPNext performs the standard cancellation/reversal; no direct database deletion or update is used.
+
 The dialog is online-only. The server verifies the active shift, company, invoice status, outstanding amount, account, profile setting and request ID before posting. Repeating the same request after a lost response returns the existing Payment Entry rather than posting a duplicate.
 
 Run `bench --site <site> migrate` after deploying this feature so the POS Settings field, closing-shift table and Payment Entry traceability fields are installed. Rebuild POS Next assets with `bench build --app pos_next` to deploy the dialog. No e-CF sequence is used by this flow.

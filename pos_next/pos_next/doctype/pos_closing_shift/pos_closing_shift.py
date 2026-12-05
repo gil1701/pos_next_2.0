@@ -649,6 +649,7 @@ def _make_closing_shift_from_opening(opening_shift, submit_printed):
 			frappe._dict(
 				{
 					"journal_entry": expense.journal_entry,
+					"expense_category": expense.expense_category or "",
 					"expense_account": expense.expense_account,
 					"amount": expense_amount,
 					"cashier": expense.cashier or expense.owner or "",

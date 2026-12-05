@@ -27,6 +27,66 @@ def _raise_runtime_error(message, *args, **kwargs):
 
 
 class TestPOSExpenses(unittest.TestCase):
+	@patch("pos_next.api.expenses._", side_effect=lambda message: message)
+	def test_payment_management_is_limited_to_system_managers(self, _translate):
+		with (
+			patch("pos_next.api.expenses.frappe.session") as session,
+			patch("pos_next.api.expenses.frappe.get_roles", return_value=[]),
+			patch("pos_next.api.expenses.frappe.throw", side_effect=_raise_runtime_error),
+		):
+			session.user = "cashier@example.com"
+			with self.assertRaisesRegex(RuntimeError, "Only System Managers"):
+				expenses._require_payment_admin()
+			session.user = "Administrator"
+			expenses._require_payment_admin()
+
+	def test_edit_expense_cancels_original_and_posts_audited_replacement(self):
+		original = SimpleNamespace(posa_expense_amount=50)
+		with (
+			patch("pos_next.api.expenses._require_payment_admin"),
+			patch("pos_next.api.expenses.validate_pos_expense_enabled"),
+			patch("pos_next.api.expenses.validate_open_shift"),
+			patch("pos_next.api.expenses._get_submitted_pos_expense_for_shift"),
+			patch("pos_next.api.expenses.validate_pos_expense_cancel_permission"),
+			patch("pos_next.api.expenses.frappe.get_doc", return_value=original),
+			patch("pos_next.api.expenses.cancel_pos_expense") as cancel,
+			patch(
+				"pos_next.api.expenses.create_pos_expense",
+				return_value={"journal_entry": "ACC-JV-0002"},
+			) as create,
+			patch("pos_next.api.expenses._", side_effect=lambda message: message),
+		):
+			result = expenses.edit_pos_expense(
+				journal_entry="ACC-JV-0001",
+				pos_opening_shift="POS-OS-0001",
+				pos_profile="POSNEXT",
+				expense_account="Office Expense - IE",
+				amount=75,
+				mode_of_payment="Cash",
+				remarks="Corrected amount",
+				authorization_token="grant-token",
+			)
+
+		cancel.assert_called_once_with(
+			journal_entry="ACC-JV-0001",
+			pos_opening_shift="POS-OS-0001",
+			pos_profile="POSNEXT",
+			authorization_token="grant-token",
+		)
+		create.assert_called_once_with(
+			pos_opening_shift="POS-OS-0001",
+			pos_profile="POSNEXT",
+			expense_account="Office Expense - IE",
+			expense_category_id=None,
+			amount=75.0,
+			mode_of_payment="Cash",
+			employee=None,
+			remarks="Corrected amount\n[POS Next correction replacing ACC-JV-0001]",
+			admin_operation=1,
+		)
+		self.assertEqual(result["cancelled_journal_entry"], "ACC-JV-0001")
+		self.assertEqual(result["previous_amount"], 50.0)
+
 	@patch("pos_next.api.expenses.frappe.throw", side_effect=_raise_runtime_error)
 	@patch("pos_next.api.expenses.frappe.db.get_value", return_value=0)
 	def test_validate_pos_expense_enabled_rejects_disabled_profile(self, _mock_get_value, _mock_throw):
@@ -267,7 +327,7 @@ class TestPOSExpenses(unittest.TestCase):
 		expenses.get_expense_accounts("Test Company", pos_profile="Test POS Profile", txt="Travel")
 		params = mock_sql.call_args.args[1]
 		self.assertEqual(params["allowed"], ("Travel Expenses - TC",))
-		self.assertIn("AND name IN %(allowed)s", mock_sql.call_args.args[0])
+		self.assertIn("AND account.name IN %(allowed)s", mock_sql.call_args.args[0])
 
 	@patch("pos_next.api.expenses._resolve_payment_account", side_effect=_raise_runtime_error)
 	@patch("pos_next.api.expenses.frappe.get_all", return_value=["row-1"])
@@ -329,6 +389,38 @@ class TestPOSExpenses(unittest.TestCase):
 			expenses.validate_mode_of_payment("Cash", "Test POS Profile", "Test Company")
 
 	@patch("pos_next.api.expenses.frappe.db.get_value")
+	@patch("pos_next.api.expenses.frappe.throw", side_effect=_raise_runtime_error)
+	def test_resolve_expense_category_uses_profile_linked_account(self, _mock_throw, mock_get_value):
+		mock_get_value.return_value = SimpleNamespace(account="Travel Expenses - TC", expense_name="Taxi")
+
+		account, category = expenses.resolve_expense_category(
+			"profile-expense-row", None, "Test POS Profile", "Test Company"
+		)
+
+		self.assertEqual(account, "Travel Expenses - TC")
+		self.assertEqual(category, "Taxi")
+		self.assertEqual(mock_get_value.call_args.args[0], "POS Profile Expense Account")
+		self.assertEqual(
+			mock_get_value.call_args.args[1],
+			{
+				"name": "profile-expense-row",
+				"parent": "Test POS Profile",
+				"parenttype": "POS Profile",
+				"parentfield": "posa_allowed_expense_accounts",
+			},
+		)
+
+	@patch("pos_next.api.expenses.frappe.db.get_value")
+	@patch("pos_next.api.expenses.frappe.throw", side_effect=_raise_runtime_error)
+	def test_resolve_expense_category_rejects_account_mismatch(self, _mock_throw, mock_get_value):
+		mock_get_value.return_value = SimpleNamespace(account="Travel Expenses - TC", expense_name="Taxi")
+
+		with self.assertRaisesRegex(RuntimeError, "does not match its linked account"):
+			expenses.resolve_expense_category(
+				"profile-expense-row", "Meals - TC", "Test POS Profile", "Test Company"
+			)
+
+	@patch("pos_next.api.expenses.frappe.db.get_value")
 	@patch("pos_next.api.expenses.frappe.db.exists", return_value=False)
 	@patch("pos_next.api.expenses.frappe.throw", side_effect=_raise_runtime_error)
 	def test_validate_employee_rejects_missing_employee(self, _mock_throw, _mock_exists, _mock_get_value):
@@ -341,6 +433,29 @@ class TestPOSExpenses(unittest.TestCase):
 		expenses.get_expense_accounts("Test Company")
 		kwargs = mock_get_all.call_args.kwargs
 		self.assertGreater(kwargs["limit_page_length"], 0)
+
+	@patch("pos_next.api.expenses.frappe.db.sql")
+	@patch("pos_next.api.expenses.get_allowed_expense_account_names", return_value=["Travel Expenses - TC"])
+	def test_get_expense_accounts_returns_profile_categories_and_linked_accounts(
+		self, _mock_allowed, mock_sql
+	):
+		mock_sql.return_value = [
+			frappe._dict(
+				name="Travel Expenses - TC",
+				account_name="Travel Expenses",
+				expense_category_id="profile-expense-row",
+				expense_name="Taxi",
+			)
+		]
+
+		result = expenses.get_expense_accounts("Test Company", pos_profile="Test POS Profile")
+
+		self.assertEqual(len(result), 1)
+		self.assertEqual(result[0].expense_category_id, "profile-expense-row")
+		self.assertEqual(result[0].expense_name, "Taxi")
+		self.assertEqual(result[0].name, "Travel Expenses - TC")
+		self.assertIn("tabPOS Profile Expense Account", mock_sql.call_args.args[0])
+		self.assertIn("expense_category.parent = %(pos_profile)s", mock_sql.call_args.args[0])
 
 	def test_shift_posting_date_uses_period_start(self):
 		self.assertEqual(
@@ -395,6 +510,7 @@ class TestPOSExpenses(unittest.TestCase):
 		)
 		self.assertEqual(mock_create_je.call_args.kwargs["payment_account"], "Cash - TC")
 		self.assertEqual(mock_create_je.call_args.kwargs["remarks"], "Fuel")
+		self.assertEqual(mock_create_je.call_args.kwargs["expense_category"], "Main - TC")
 		_mock_validate_account.assert_called_once_with(
 			"Travel Expenses - TC", "Test Company", pos_profile="Test POS Profile"
 		)
@@ -445,7 +561,8 @@ class TestPOSExpenses(unittest.TestCase):
 		mock_doc.cancel = unittest.mock.Mock()
 		mock_get_doc.return_value = mock_doc
 
-		result = expenses.cancel_pos_expense("ACC-JV-0001", "POS-OS-0001", "Test POS Profile")
+		with patch("pos_next.api.expenses._require_payment_admin"):
+			result = expenses.cancel_pos_expense("ACC-JV-0001", "POS-OS-0001", "Test POS Profile")
 
 		self.assertEqual(result["journal_entry"], "ACC-JV-0001")
 		mock_doc.cancel.assert_called_once()
@@ -467,7 +584,8 @@ class TestPOSExpenses(unittest.TestCase):
 		mock_doc.cancel = unittest.mock.Mock()
 		mock_get_doc.return_value = mock_doc
 
-		expenses.cancel_pos_expense("ACC-JV-0001", "POS-OS-0001", "Test POS Profile", "tok")
+		with patch("pos_next.api.expenses._require_payment_admin"):
+			expenses.cancel_pos_expense("ACC-JV-0001", "POS-OS-0001", "Test POS Profile", "tok")
 
 		mock_enforce.assert_called_once_with(
 			"Void POS Expense",
@@ -491,8 +609,9 @@ class TestPOSExpenses(unittest.TestCase):
 		mock_doc.cancel = unittest.mock.Mock()
 		mock_get_doc.return_value = mock_doc
 
-		with self.assertRaises(frappe.ValidationError):
-			expenses.cancel_pos_expense("ACC-JV-0001", "POS-OS-0001", "Test POS Profile")
+		with patch("pos_next.api.expenses._require_payment_admin"):
+			with self.assertRaises(frappe.ValidationError):
+				expenses.cancel_pos_expense("ACC-JV-0001", "POS-OS-0001", "Test POS Profile")
 
 		mock_doc.cancel.assert_not_called()
 
@@ -520,12 +639,11 @@ class TestPOSExpenses(unittest.TestCase):
 		stream = SimpleNamespace(read=unittest.mock.Mock(return_value=b""))
 		self.assertEqual(expenses._read_uploaded_file_capped(stream), b"")
 
-	@patch(
-		"pos_next.api.expenses.get_pos_expense_cancel_roles",
-		return_value=[],
-	)
+	@patch("pos_next.api.expenses._is_payment_admin", return_value=True)
 	@patch("pos_next.api.expenses.frappe.db.get_value", return_value=1)
-	def test_get_pos_expense_cancel_permissions_empty_roles_allows_dialog(self, _mock_get_value, _mock_roles):
+	def test_admin_can_manage_expense_payments_when_profile_allows_cancel(
+		self, _mock_get_value, _mock_is_admin
+	):
 		perms = expenses.get_pos_expense_cancel_permissions("Test POS Profile")
 		self.assertEqual(perms, {"allow_cancel": 1, "can_cancel": 1})
 
@@ -547,8 +665,9 @@ class TestPOSExpenses(unittest.TestCase):
 			),
 			0,  # posa_allow_cancel_pos_expense
 		]
-		with self.assertRaisesRegex(RuntimeError, "not allowed for this POS Profile"):
-			expenses.cancel_pos_expense("ACC-JV-0001", "POS-OS-0001", "Test POS Profile")
+		with patch("pos_next.api.expenses._require_payment_admin"):
+			with self.assertRaisesRegex(RuntimeError, "not allowed for this POS Profile"):
+				expenses.cancel_pos_expense("ACC-JV-0001", "POS-OS-0001", "Test POS Profile")
 
 	@patch("pos_next.api.expenses.frappe.throw", side_effect=_raise_runtime_error)
 	@patch("pos_next.api.expenses.validate_open_shift")
@@ -565,8 +684,9 @@ class TestPOSExpenses(unittest.TestCase):
 			posa_pos_profile="Test POS Profile",
 			owner="cashier@example.com",
 		)
-		with self.assertRaisesRegex(RuntimeError, "not a POS expense"):
-			expenses.cancel_pos_expense("ACC-JV-0001", "POS-OS-0001", "Test POS Profile")
+		with patch("pos_next.api.expenses._require_payment_admin"):
+			with self.assertRaisesRegex(RuntimeError, "not a POS expense"):
+				expenses.cancel_pos_expense("ACC-JV-0001", "POS-OS-0001", "Test POS Profile")
 
 	@patch("pos_next.api.expenses.frappe.throw", side_effect=_raise_runtime_error)
 	@patch("pos_next.api.expenses.validate_open_shift")
@@ -618,14 +738,15 @@ class TestPOSExpenses(unittest.TestCase):
 		"pos_next.api.expenses.get_pos_expense_cancel_permissions",
 		return_value={"allow_cancel": 1, "can_cancel": 0},
 	)
-	def test_validate_pos_expense_cancel_permission_requires_role(
+	def test_validate_pos_expense_cancel_permission_requires_system_manager(
 		self, _mock_perms, _mock_roles, _mock_get_roles, _mock_throw
 	):
-		with self.assertRaisesRegex(RuntimeError, "not allowed to cancel"):
+		with self.assertRaisesRegex(RuntimeError, "Only System Managers"):
 			expenses.validate_pos_expense_cancel_permission(
 				"Test POS Profile", "other@example.com", "ACC-JV-0001"
 			)
 
+	@patch("pos_next.api.expenses._is_payment_admin", return_value=False)
 	@patch("pos_next.api.expenses.frappe.has_permission", return_value=False)
 	@patch("pos_next.api.expenses.frappe.throw", side_effect=_raise_runtime_error)
 	@patch("pos_next.api.expenses.frappe.session")
@@ -638,34 +759,34 @@ class TestPOSExpenses(unittest.TestCase):
 		return_value={"allow_cancel": 1, "can_cancel": 1},
 	)
 	def test_validate_pos_expense_cancel_permission_owner_fallback(
-		self, _mock_perms, _mock_roles, mock_session, _mock_throw, _mock_has_permission
+		self, _mock_is_admin, _mock_perms, _mock_roles, mock_session, _mock_throw, _mock_has_permission
 	):
 		mock_session.user = "cashier@example.com"
-		with self.assertRaisesRegex(RuntimeError, "only cancel POS expenses you created"):
+		with self.assertRaisesRegex(RuntimeError, "Only System Managers"):
 			expenses.validate_pos_expense_cancel_permission(
 				"Test POS Profile", "other@example.com", "ACC-JV-0001"
 			)
 
-	@patch("pos_next.api.expenses.frappe.get_roles", return_value=["Accounts Manager"])
+	@patch("pos_next.api.expenses._is_payment_admin", return_value=True)
 	@patch(
 		"pos_next.api.expenses.get_pos_expense_cancel_roles",
 		return_value=["Accounts Manager"],
 	)
 	@patch("pos_next.api.expenses.frappe.db.get_value", return_value=1)
-	def test_get_pos_expense_cancel_permissions_with_matching_role(
-		self, _mock_get_value, _mock_roles, _mock_get_roles
+	def test_get_pos_expense_cancel_permissions_for_system_manager(
+		self, _mock_get_value, _mock_roles, _mock_is_admin
 	):
 		perms = expenses.get_pos_expense_cancel_permissions("Test POS Profile")
 		self.assertEqual(perms, {"allow_cancel": 1, "can_cancel": 1})
 
-	@patch("pos_next.api.expenses.frappe.get_roles", return_value=["Sales User"])
+	@patch("pos_next.api.expenses._is_payment_admin", return_value=False)
 	@patch(
 		"pos_next.api.expenses.get_pos_expense_cancel_roles",
 		return_value=["Accounts Manager"],
 	)
 	@patch("pos_next.api.expenses.frappe.db.get_value", return_value=1)
-	def test_get_pos_expense_cancel_permissions_without_matching_role(
-		self, _mock_get_value, _mock_roles, _mock_get_roles
+	def test_get_pos_expense_cancel_permissions_for_non_admin(
+		self, _mock_get_value, _mock_roles, _mock_is_admin
 	):
 		perms = expenses.get_pos_expense_cancel_permissions("Test POS Profile")
 		self.assertEqual(perms, {"allow_cancel": 1, "can_cancel": 0})
@@ -676,6 +797,7 @@ class TestPOSExpenses(unittest.TestCase):
 			SimpleNamespace(
 				name="ACC-JV-0001",
 				posa_expense_account="Travel Expenses - TC",
+				posa_expense_category="Taxi",
 				amount=50,
 				posa_expense_employee="EMP-0001",
 				posa_expense_mode_of_payment="Cash",
@@ -691,6 +813,7 @@ class TestPOSExpenses(unittest.TestCase):
 		self.assertEqual(result[0].journal_entry, "ACC-JV-0001")
 		self.assertEqual(result[0].amount, 50)
 		self.assertEqual(result[0].mode_of_payment, "Cash")
+		self.assertEqual(result[0].expense_category, "Taxi")
 		self.assertEqual(result[0].cashier, "Cashier One")
 		sql = mock_sql.call_args.args[0]
 		self.assertIn("SUM(jea.credit)", sql)
@@ -779,6 +902,7 @@ class TestPOSExpenseJournalEntry(FrappeTestCase):
 			employee=None,
 			remarks="Integration test fuel",
 			period_start_date=shift.period_start_date,
+			expense_category="Fuel",
 		)
 		jv = frappe.get_doc("Journal Entry", je_name)
 
@@ -789,6 +913,7 @@ class TestPOSExpenseJournalEntry(FrappeTestCase):
 		self.assertEqual(jv.posa_pos_opening_shift, shift.name)
 		self.assertEqual(jv.posa_pos_profile, self.PROFILE)
 		self.assertEqual(jv.posa_expense_account, self.EXPENSE_ACCOUNT)
+		self.assertEqual(jv.posa_expense_category, "Fuel")
 		self.assertEqual(flt(jv.posa_expense_amount), self.AMOUNT)
 		self.assertEqual(jv.posa_expense_mode_of_payment, self.MODE_OF_PAYMENT)
 

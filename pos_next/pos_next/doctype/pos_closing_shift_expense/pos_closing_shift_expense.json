@@ -6,6 +6,7 @@
  "engine": "InnoDB",
  "field_order": [
   "journal_entry",
+  "expense_category",
   "expense_account",
   "amount",
   "cashier",
@@ -18,6 +19,13 @@
    "in_list_view": 1,
    "label": "Journal Entry",
    "options": "Journal Entry",
+   "read_only": 1
+  },
+  {
+   "fieldname": "expense_category",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Expense Type",
    "read_only": 1
   },
   {

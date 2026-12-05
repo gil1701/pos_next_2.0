@@ -693,3 +693,7 @@ La guía [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) resume las implementaciones 
 
 POS Next puede registrar pagos parciales o totales de facturas de compra con un `Payment Entry` estándar de ERPNext durante un turno abierto. Ese pago liquida Cuentas por pagar y reduce el efectivo esperado en el cierre bajo el método de caja seleccionado; no se registra como gasto POS ni se modifica el total vendido. La función está desactivada por defecto y requiere una cuenta `Cash` en moneda de la empresa. Consulta [Pagos POS a proveedores](docs/POS_SUPPLIER_PAYMENTS.md) para configuración, permisos y despliegue.
 
+## Tipos de gastos en efectivo POS
+
+En el perfil `POS Profile`, la tabla **Cash Expense Types** permite definir el nombre que verá el cajero y enlazarlo con una cuenta del catálogo contable. Al registrar un gasto, POS Next conserva la categoría seleccionada y contabiliza el mismo `Journal Entry` estándar usando la cuenta enlazada; la cuenta queda visible como detalle para auditoría. Si la tabla está vacía, se mantiene el selector anterior de cuentas de gastos. La categoría se incluye en el historial del turno y en el reporte `POS Expense Report`.
+

@@ -5,9 +5,18 @@
  "editable_grid": 1,
  "engine": "InnoDB",
  "field_order": [
+  "expense_name",
   "account"
  ],
  "fields": [
+  {
+   "fieldname": "expense_name",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Expense Type",
+   "description": "Name displayed to cashiers in the POS cash expense form. Leave blank to use the account name.",
+   "reqd": 0
+  },
   {
    "fieldname": "account",
    "fieldtype": "Link",
@@ -33,3 +42,4 @@
  "states": [],
  "track_changes": 0
 }
+

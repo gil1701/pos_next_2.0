@@ -56,9 +56,19 @@
   },
   {
    "dt": "Journal Entry",
+   "fieldname": "posa_expense_category",
+   "fieldtype": "Data",
+   "insert_after": "posa_expense_account",
+   "label": "POS Expense Type",
+   "read_only": 1,
+   "module": "POS Next",
+   "name": "Journal Entry-posa_expense_category"
+  },
+  {
+   "dt": "Journal Entry",
    "fieldname": "posa_expense_amount",
    "fieldtype": "Currency",
-   "insert_after": "posa_expense_account",
+   "insert_after": "posa_expense_category",
    "label": "Expense Amount",
    "read_only": 1,
    "module": "POS Next",

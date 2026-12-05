@@ -68,7 +68,7 @@
 							</p>
 						</div>
 
-						<div v-else class="pos-expense-dialog-fields flex flex-col gap-4">
+						<div v-else ref="expenseFormRef" class="pos-expense-dialog-fields flex flex-col gap-4">
 							<div
 								v-if="isOffline"
 								class="bg-amber-50 border border-amber-200 rounded-lg p-4 flex items-start gap-3"
@@ -277,17 +277,18 @@
 											<label
 												class="block text-start text-sm font-medium text-gray-700 mb-2"
 											>
-												{{ __("Expense Account") }}
+												{{ __("Expense Type") }}
 												<span class="text-red-500">*</span>
 											</label>
 											<AutocompleteSelect
-												v-model="form.expense_account"
+												v-model="form.expense_option"
 												:options="expenseAccountOptions"
 												:loading="accountSearchLoading"
-												:placeholder="__('Search expense account...')"
+												:placeholder="__('Search expense type...')"
 												:min-search-length="0"
 												icon="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z"
 												required
+												@update:modelValue="handleExpenseTypeChange"
 												@search="handleExpenseAccountSearch"
 											/>
 											<p
@@ -302,9 +303,9 @@
 														? __(
 																"Open expenses once while online to cache accounts and limits before recording offline."
 														  )
-														: __(
-																"No expense accounts found. Try a different search."
-														  )
+													: __(
+													"No expense types found. Configure cash expense types in the POS Profile."
+													)
 												}}
 											</p>
 										</div>
@@ -430,8 +431,17 @@
 
 										<div
 											v-if="!pendingAttachJournalEntry"
-											class="mt-auto pt-2"
+											class="mt-auto flex flex-col gap-2 pt-2"
 										>
+											<Button
+												v-if="editingExpense"
+												class="w-full"
+												variant="subtle"
+												:disabled="isBusy"
+												@click="clearExpenseFields"
+											>
+												{{ __("Cancel Editing") }}
+											</Button>
 											<Button
 												class="w-full"
 												size="lg"
@@ -444,7 +454,11 @@
 												"
 												@click="submitExpense"
 											>
-												{{ __("Record Expense") }}
+												{{
+												editingExpense
+													? __("Save Expense Changes")
+													: __("Record Expense")
+											}}
 											</Button>
 										</div>
 									</div>
@@ -561,13 +575,20 @@
 													:key="row.offline_id || row.id"
 													class="bg-amber-50/40 hover:bg-amber-50 transition-colors"
 												>
-													<td class="px-5 py-4">
-														<p
-															class="truncate font-semibold text-gray-900"
-															:title="row.data?.expense_account"
-														>
-															{{ row.data?.expense_account || "—" }}
-														</p>
+								<td class="px-5 py-4">
+									<p
+										class="truncate font-semibold text-gray-900"
+										:title="row.data?.expense_category || row.data?.expense_account"
+									>
+										{{ row.data?.expense_category || row.data?.expense_account || "—" }}
+									</p>
+									<p
+										v-if="row.data?.expense_category && row.data?.expense_account"
+										class="truncate text-xs text-gray-500"
+										:title="row.data.expense_account"
+									>
+										{{ row.data.expense_account }}
+									</p>
 														<p
 															v-if="row.error"
 															class="truncate text-xs text-red-600"
@@ -654,13 +675,20 @@
 															expense.journal_entry,
 													}"
 												>
-													<td class="px-5 py-4">
-														<p
-															class="truncate font-semibold text-gray-900"
-															:title="expense.expense_account"
-														>
-															{{ expense.expense_account || "—" }}
-														</p>
+								<td class="px-5 py-4">
+									<p
+										class="truncate font-semibold text-gray-900"
+										:title="expense.expense_category || expense.expense_account"
+									>
+										{{ expense.expense_category || expense.expense_account || "—" }}
+									</p>
+									<p
+										v-if="expense.expense_category"
+										class="truncate text-xs text-gray-500"
+										:title="expense.expense_account"
+									>
+										{{ expense.expense_account }}
+									</p>
 														<p
 															v-if="expense.remarks"
 															class="truncate text-xs text-gray-500"
@@ -695,41 +723,33 @@
 													>
 														{{ formatCurrency(expense.amount) }}
 													</td>
-													<td class="px-5 py-4 text-end">
-														<button
-															v-if="canCancelExpense"
-															type="button"
-															class="inline-flex items-center gap-1.5 h-8 px-3.5 rounded-lg bg-red-600 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-red-700 active:bg-red-800 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-red-600"
-															:disabled="
-																isOffline ||
-																isBusy ||
-																cancellingExpense ===
-																	expense.journal_entry
-															"
-															:title="
-																isOffline
-																	? __(
-																			'Voiding requires a connection'
-																	  )
-																	: __('Void this expense')
-															"
-															@click="cancelExpense(expense)"
-														>
-															<LoadingIndicator
-																v-if="
-																	cancellingExpense ===
-																	expense.journal_entry
-																"
-																class="w-3.5 h-3.5"
-															/>
-															<FeatherIcon
-																v-else
-																name="x-circle"
-																class="w-3.5 h-3.5"
-															/>
-															{{ __("Void") }}
-														</button>
-													</td>
+								<td class="px-5 py-4 text-end">
+									<div v-if="canCancelExpense" class="flex flex-col items-end gap-1.5">
+										<button
+											type="button"
+											class="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-blue-200 bg-white text-xs font-semibold text-blue-700 hover:bg-blue-50 disabled:opacity-50"
+											:disabled="isOffline || isBusy"
+											@click="startExpenseEdit(expense)"
+										>
+										<FeatherIcon name="edit-2" class="w-3.5 h-3.5" />
+										{{ __("Edit") }}
+										</button>
+										<button
+											type="button"
+											class="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-red-600 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-50"
+											:disabled="isOffline || isBusy || cancellingExpense === expense.journal_entry"
+											:title="isOffline ? __('Voiding requires a connection') : __('Void this expense')"
+											@click="cancelExpense(expense)"
+										>
+										<LoadingIndicator
+											v-if="cancellingExpense === expense.journal_entry"
+											class="w-3.5 h-3.5"
+										/>
+										<FeatherIcon v-else name="x-circle" class="w-3.5 h-3.5" />
+										{{ __("Void") }}
+										</button>
+									</div>
+								</td>
 												</tr>
 
 												<tr
@@ -828,6 +848,7 @@
 		:pos-opening-shift="posOpeningShift"
 		:currency="currency"
 		:is-offline="isOffline"
+		@payments-updated="handleSupplierPaymentsUpdated"
 	/>
 </template>
 
@@ -843,6 +864,7 @@ import { usePOSShiftStore } from "@/stores/posShift";
 import { usePOSSyncStore } from "@/stores/posSync";
 import { DEFAULT_CURRENCY, formatCurrency as formatCurrencyUtil } from "@/utils/currency";
 import { parseError } from "@/utils/errorHandler";
+import { mapExpenseOptions } from "@/utils/expenseOptions";
 import {
 	cacheExpenseDialogData,
 	generateOfflineExpenseId,
@@ -953,7 +975,11 @@ function formatCurrency(amount) {
 }
 
 const form = reactive({
+	expense_option: "",
 	expense_account: "",
+	expense_category_id: "",
+	expense_category: "",
+	employee: "",
 	amount: "",
 	mode_of_payment: "",
 	remarks: "",
@@ -963,6 +989,8 @@ const validationError = ref("");
 const searchedAccounts = ref(null);
 const accountSearchLoading = ref(false);
 const cancellingExpense = ref("");
+const editingExpense = ref(null);
+const expenseFormRef = ref(null);
 const selectedFiles = ref([]);
 const isBusy = ref(false);
 const pendingAttachJournalEntry = ref("");
@@ -1066,9 +1094,12 @@ const remainingExpenseAmount = computed(() => {
 });
 
 const enteredAmount = computed(() => Math.max(0, Number.parseFloat(form.amount) || 0));
+const availableExpenseAmount = computed(
+	() => remainingExpenseAmount.value + (Number.parseFloat(editingExpense.value?.amount) || 0)
+);
 
 const exceedsRemaining = computed(
-	() => maximumExpenseAmount.value > 0 && enteredAmount.value > remainingExpenseAmount.value
+	() => maximumExpenseAmount.value > 0 && enteredAmount.value > availableExpenseAmount.value
 );
 
 // Limit meter widths (%): spent so far, then the amount being entered
@@ -1113,6 +1144,10 @@ function handleSupplierPaymentCreated(payment) {
 	emit("supplier-payment-created", payment);
 }
 
+function handleSupplierPaymentsUpdated() {
+	emit("supplier-payment-created", { updated: true });
+}
+
 const accountSearchQuery = ref("");
 
 const accountSearchResource = createResource({
@@ -1141,6 +1176,7 @@ const submitResource = createResource({
 			pos_opening_shift: props.posOpeningShift,
 			pos_profile: props.posProfile,
 			expense_account: form.expense_account,
+			expense_category_id: form.expense_category_id || null,
 			amount: Number.parseFloat(form.amount),
 			mode_of_payment: form.mode_of_payment,
 			employee: null,
@@ -1155,6 +1191,7 @@ const submitResource = createResource({
 
 		// Cash already moved — clear money fields immediately so Submit cannot double-post.
 		clearExpenseFields();
+		selectDefaultPaymentMethod();
 		emit("expense-created", data);
 		searchedAccounts.value = null;
 
@@ -1195,6 +1232,34 @@ const submitResource = createResource({
 			await refreshPendingExpenses();
 		} finally {
 			isBusy.value = false;
+		}
+	},
+	onError(error) {
+		isBusy.value = false;
+		const parsed = parseError(normalizeSubmitError(error));
+		validationError.value = parsed.message;
+	},
+});
+
+
+const editExpenseResource = createResource({
+	url: "pos_next.api.expenses.edit_pos_expense",
+	auto: false,
+	async onSuccess(data) {
+		showSuccess(data?.message || __("Expense updated successfully"));
+		emit("expense-cancelled", data);
+		emit("expense-created", data);
+		clearExpenseFields();
+		clearSelectedFiles();
+		validationError.value = "";
+		isBusy.value = false;
+		await dialogDataResource.reload();
+		if (dialogDataResource.data) {
+			await cacheExpenseDialogData(
+				props.posProfile,
+				props.posOpeningShift,
+				JSON.parse(JSON.stringify(dialogDataResource.data))
+			);
 		}
 	},
 	onError(error) {
@@ -1271,13 +1336,15 @@ function extractAttachErrorMessage(responseData, fileName) {
 const expenseAccountOptions = computed(() => {
 	const accounts =
 		searchedAccounts.value !== null ? searchedAccounts.value : cachedExpenseAccounts.value;
-
-	return accounts.map((account) => ({
-		label: account.account_name || account.name,
-		subtitle: account.account_name ? account.name : "",
-		value: account.name,
-	}));
+	return mapExpenseOptions(accounts);
 });
+
+function handleExpenseTypeChange(value) {
+	const selected = expenseAccountOptions.value.find((option) => option.value === value);
+	form.expense_account = selected?.expense_account || "";
+	form.expense_category_id = selected?.expense_category_id || "";
+	form.expense_category = selected?.expense_category || "";
+}
 
 const paymentMethodOptions = computed(() =>
 	(dialogPayload.value?.payment_methods || []).map((method) => ({
@@ -1285,6 +1352,17 @@ const paymentMethodOptions = computed(() =>
 		value: method.mode_of_payment,
 	}))
 );
+
+function selectDefaultPaymentMethod() {
+	if (form.mode_of_payment) return;
+
+	const cashMethod = paymentMethodOptions.value.find(({ value }) =>
+		/^(cash|efectivo)(?:$|[\s(-])/i.test((value || "").trim())
+	);
+	if (cashMethod) {
+		form.mode_of_payment = cashMethod.value;
+	}
+}
 
 const currentCashierName = computed(() => userData.getDisplayName() || "—");
 
@@ -1438,6 +1516,7 @@ watch(open, async (isOpen) => {
 			}
 		}
 
+		selectDefaultPaymentMethod();
 		await refreshPendingExpenses();
 	} finally {
 		dialogLoading.value = false;
@@ -1445,12 +1524,36 @@ watch(open, async (isOpen) => {
 });
 
 function clearExpenseFields() {
+	editingExpense.value = null;
+	form.expense_option = "";
 	form.expense_account = "";
+	form.expense_category_id = "";
+	form.expense_category = "";
+	form.employee = "";
 	form.amount = "";
 	form.mode_of_payment = "";
 	form.remarks = "";
 	// New form fill → new idempotency key (do not remint on submit error/retry).
 	currentOfflineId.value = generateOfflineExpenseId();
+}
+
+function startExpenseEdit(expense) {
+	if (!canCancelExpense.value || isOffline.value || isBusy.value) return;
+	const option = expenseAccountOptions.value.find(
+		(candidate) => candidate.expense_account === expense.expense_account
+	);
+	editingExpense.value = expense;
+	form.expense_option = option?.value || expense.expense_account;
+	form.expense_account = expense.expense_account || "";
+	form.expense_category_id = option?.expense_category_id || "";
+	form.expense_category = expense.expense_category || option?.expense_category || "";
+	form.employee = expense.employee || "";
+	form.amount = String(expense.amount ?? "");
+	form.mode_of_payment = expense.mode_of_payment || "";
+	form.remarks = expense.remarks || "";
+	clearSelectedFiles();
+	validationError.value = "";
+	expenseFormRef.value?.scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
 function clearSelectedFiles() {
@@ -1604,6 +1707,12 @@ function handleExpenseAccountSearch(query) {
 	if (accountSearchTimer) {
 		clearTimeout(accountSearchTimer);
 	}
+	const selected = expenseAccountOptions.value.find((option) => option.value === form.expense_option);
+	if (form.expense_option && query !== selected?.label) {
+		form.expense_account = "";
+		form.expense_category_id = "";
+		form.expense_category = "";
+	}
 
 	accountSearchTimer = setTimeout(async () => {
 		if (!props.posProfile || !props.posOpeningShift) {
@@ -1625,7 +1734,8 @@ function handleExpenseAccountSearch(query) {
 				? accounts.filter(
 						(a) =>
 							(a.name || "").toLowerCase().includes(q) ||
-							(a.account_name || "").toLowerCase().includes(q)
+							(a.account_name || "").toLowerCase().includes(q) ||
+							(a.expense_name || "").toLowerCase().includes(q)
 				  )
 				: null;
 			accountSearchLoading.value = false;
@@ -1644,8 +1754,8 @@ function handleExpenseAccountSearch(query) {
 onUnmounted(() => clearTimeout(accountSearchTimer));
 
 function validateForm() {
-	if (!form.expense_account) {
-		return __("Expense Account is required");
+	if (!form.expense_option || !form.expense_account) {
+		return __("Expense Type is required");
 	}
 
 	const amount = Number.parseFloat(form.amount);
@@ -1659,9 +1769,9 @@ function validateForm() {
 		);
 	}
 
-	if (amount > remainingExpenseAmount.value) {
+	if (amount > availableExpenseAmount.value) {
 		return __("Amount exceeds the remaining shift expense allowance of {0}", {
-			0: formatCurrency(remainingExpenseAmount.value),
+			0: formatCurrency(availableExpenseAmount.value),
 		});
 	}
 
@@ -1707,6 +1817,43 @@ async function submitExpense() {
 	if (validationError.value) {
 		return;
 	}
+	if (editingExpense.value) {
+		if (isOffline.value) {
+			validationError.value = __(
+				"POS expenses cannot be edited while offline. Please connect and try again."
+			);
+			return;
+		}
+		const journalEntry = editingExpense.value.journal_entry;
+		const grant = await requireAuthorization("Void POS Expense", {
+			pos_profile: props.posProfile,
+			journal_entry: journalEntry,
+			amount: Number.parseFloat(editingExpense.value.amount) || 0,
+			amountLabel: "Expense Amount",
+			currency: currency.value,
+		});
+		if (!grant) return;
+		isBusy.value = true;
+		try {
+			await editExpenseResource.submit({
+				journal_entry: journalEntry,
+				pos_opening_shift: props.posOpeningShift,
+				pos_profile: props.posProfile,
+				expense_account: form.expense_account,
+				expense_category_id: form.expense_category_id || null,
+				employee: form.employee || null,
+				amount: Number.parseFloat(form.amount),
+				mode_of_payment: form.mode_of_payment,
+				remarks: (form.remarks || "").trim(),
+				authorization_token: grant.grant_token,
+			});
+		} catch (error) {
+			isBusy.value = false;
+			const parsed = parseError(normalizeSubmitError(error));
+			validationError.value = parsed.message;
+		}
+		return;
+	}
 
 	if (isOffline.value) {
 		isBusy.value = true;
@@ -1722,6 +1869,8 @@ async function submitExpense() {
 					pos_opening_shift: props.posOpeningShift,
 					pos_profile: props.posProfile,
 					expense_account: form.expense_account,
+					expense_category_id: form.expense_category_id || null,
+					expense_category: form.expense_category,
 					amount: Number.parseFloat(form.amount),
 					mode_of_payment: form.mode_of_payment,
 					employee: null,
@@ -1738,6 +1887,7 @@ async function submitExpense() {
 			);
 			showSuccess(__("Expense saved offline; will sync when you reconnect"));
 			clearExpenseFields();
+			selectDefaultPaymentMethod();
 			clearSelectedFiles();
 			validationError.value = "";
 			await refreshPendingExpenses();

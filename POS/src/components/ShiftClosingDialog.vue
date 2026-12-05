@@ -567,7 +567,7 @@
 										<th
 											class="px-4 py-3 text-start text-xs font-medium text-gray-500 uppercase"
 										>
-											{{ __("Expense Account") }}
+											{{ __("Expense Type") }}
 										</th>
 										<th
 											class="px-6 py-3 text-end text-xs font-medium text-gray-500 uppercase"
@@ -595,7 +595,10 @@
 											{{ expense.journal_entry || __("N/A") }}
 										</td>
 										<td class="px-4 py-3 text-sm text-gray-900 text-start">
-											{{ expense.expense_account }}
+											<div>{{ expense.expense_category || expense.expense_account }}</div>
+											<div v-if="expense.expense_category" class="text-xs text-gray-500">
+												{{ expense.expense_account }}
+											</div>
 										</td>
 										<td
 											class="px-4 py-3 text-sm font-semibold text-amber-800 text-start"

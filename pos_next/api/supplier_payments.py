@@ -5,6 +5,8 @@ from frappe import _
 from frappe.utils import cint, cstr, flt
 
 from pos_next.api.expenses import (
+	_is_payment_admin,
+	_require_payment_admin,
 	_shift_posting_date,
 	validate_mode_of_payment,
 	validate_open_shift,
@@ -32,6 +34,7 @@ def get_supplier_payment_dialog_data(pos_profile, pos_opening_shift, txt=None):
 	return {
 		"purchase_invoices": get_open_purchase_invoices_for_shift(shift, txt=txt),
 		"payment_methods": payment_methods,
+		"can_manage_payments": _is_payment_admin(),
 		"company_currency": frappe.get_cached_value("Company", shift.company, "default_currency"),
 	}
 
@@ -52,6 +55,7 @@ def create_supplier_payment(
 	mode_of_payment,
 	request_id,
 	remarks=None,
+	admin_operation=0,
 ):
 	"""Create and submit an ERPNext Payment Entry from the active POS cash drawer.
 
@@ -67,10 +71,15 @@ def create_supplier_payment(
 	if not purchase_invoice:
 		frappe.throw(_("Purchase Invoice is required"))
 
-	shift = _validate_pos_supplier_payment_context(pos_profile, pos_opening_shift)
+	admin_operation = cint(admin_operation)
+	if admin_operation:
+		_require_payment_admin()
+	shift = _validate_pos_supplier_payment_context(
+		pos_profile, pos_opening_shift, allow_admin=bool(admin_operation)
+	)
 	_require_supplier_payment_fields()
 	frappe.db.get_value("POS Opening Shift", pos_opening_shift, "name", for_update=True)
-	shift = validate_open_shift(pos_opening_shift, pos_profile)
+	shift = validate_open_shift(pos_opening_shift, pos_profile, allow_admin=bool(admin_operation))
 
 	if existing := _get_idempotent_payment(request_id):
 		return _return_existing_payment(
@@ -153,6 +162,84 @@ def create_supplier_payment(
 	}
 
 
+@frappe.whitelist()
+def cancel_supplier_payment(payment_entry, pos_profile, pos_opening_shift):
+	"""Cancel a POS Next supplier payment without deleting its accounting history."""
+	_require_payment_admin()
+	shift = _validate_pos_supplier_payment_context(pos_profile, pos_opening_shift, allow_admin=True)
+	_require_supplier_payment_fields()
+	frappe.db.get_value("Payment Entry", payment_entry, "name", for_update=True)
+	entry = frappe.get_doc("Payment Entry", payment_entry)
+	if (
+		entry.docstatus != 1
+		or not cint(entry.get("posa_is_pos_supplier_payment"))
+		or entry.get("posa_pos_opening_shift") != pos_opening_shift
+		or entry.get("posa_pos_profile") != pos_profile
+		or entry.company != shift.company
+		or entry.payment_type != "Pay"
+		or entry.party_type != "Supplier"
+	):
+		frappe.throw(_("Only submitted POS Next supplier payments for this shift can be cancelled"))
+
+	entry.flags.ignore_permissions = True
+	entry.cancel()
+	return {
+		"payment_entry": payment_entry,
+		"message": _("Supplier payment {0} cancelled; accounting history was preserved").format(
+			payment_entry
+		),
+	}
+
+
+@frappe.whitelist()
+def edit_supplier_payment(
+	payment_entry,
+	pos_profile,
+	pos_opening_shift,
+	amount,
+	mode_of_payment,
+	remarks=None,
+):
+	"""Replace a POS supplier payment and retain both entries for audit."""
+	_require_payment_admin()
+	shift = _validate_pos_supplier_payment_context(pos_profile, pos_opening_shift, allow_admin=True)
+	_require_supplier_payment_fields()
+	frappe.db.get_value("Payment Entry", payment_entry, "name", for_update=True)
+	original = frappe.get_doc("Payment Entry", payment_entry)
+	if (
+		original.docstatus != 1
+		or not cint(original.get("posa_is_pos_supplier_payment"))
+		or original.get("posa_pos_opening_shift") != pos_opening_shift
+		or original.get("posa_pos_profile") != pos_profile
+		or original.company != shift.company
+		or original.payment_type != "Pay"
+		or original.party_type != "Supplier"
+	):
+		frappe.throw(_("Only submitted POS Next supplier payments for this shift can be edited"))
+
+	purchase_invoice = original.get("posa_supplier_invoice")
+	if not purchase_invoice:
+		frappe.throw(_("The supplier payment is missing its Purchase Invoice reference"))
+	cancel_supplier_payment(payment_entry, pos_profile, pos_opening_shift)
+	result = create_supplier_payment(
+		pos_profile=pos_profile,
+		pos_opening_shift=pos_opening_shift,
+		purchase_invoice=purchase_invoice,
+		amount=amount,
+		mode_of_payment=mode_of_payment,
+		request_id=f"edit-{payment_entry}-{frappe.generate_hash(length=12)}",
+		remarks="[POS Next correction replacing {0}] {1}".format(
+			payment_entry, (remarks or "").strip()
+		),
+		admin_operation=1,
+	)
+	result["cancelled_payment_entry"] = payment_entry
+	result["message"] = _("Payment {0} was cancelled and replaced by {1}").format(
+		payment_entry, result["payment_entry"]
+	)
+	return result
+
+
 def _supplier_payment_remark(purchase_invoice, pos_profile, pos_opening_shift, remarks=None):
 	"""Keep a stable, searchable POS Next audit reference in the Payment Entry remarks."""
 	reference = (
@@ -163,9 +250,9 @@ def _supplier_payment_remark(purchase_invoice, pos_profile, pos_opening_shift, r
 	return f"{reference}\n{remarks}" if remarks else reference
 
 
-def _validate_pos_supplier_payment_context(pos_profile, pos_opening_shift):
+def _validate_pos_supplier_payment_context(pos_profile, pos_opening_shift, allow_admin=False):
 	_validate_supplier_payments_enabled(pos_profile)
-	shift = validate_open_shift(pos_opening_shift, pos_profile)
+	shift = validate_open_shift(pos_opening_shift, pos_profile, allow_admin=allow_admin)
 	if not frappe.has_permission("Purchase Invoice", ptype="read"):
 		frappe.throw(_("You need read permission on Purchase Invoice to pay supplier bills from POS"))
 	return shift
@@ -371,12 +458,16 @@ def get_pos_supplier_payments(pos_opening_shift):
 @frappe.whitelist()
 def get_supplier_payments_for_shift(pos_profile, pos_opening_shift):
 	"""Return submitted POS supplier payments and totals for the active shift."""
-	shift = _validate_pos_supplier_payment_context(pos_profile, pos_opening_shift)
+	shift = _validate_pos_supplier_payment_context(pos_profile, pos_opening_shift, allow_admin=True)
 	payments = get_pos_supplier_payments(pos_opening_shift)
 	precision = frappe.get_precision("Payment Entry", "paid_amount") or 2
+	from pos_next.api.expenses import get_cash_payment_methods
+
 	return {
 		"payments": payments,
 		"count": len(payments),
 		"total": flt(sum(payment.amount for payment in payments), precision),
+		"payment_methods": get_cash_payment_methods(pos_profile),
+		"can_manage_payments": _is_payment_admin(),
 		"company_currency": frappe.get_cached_value("Company", shift.company, "default_currency"),
 	}

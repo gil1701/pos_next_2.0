@@ -13,6 +13,83 @@ from pos_next.pos_next.doctype.pos_closing_shift.pos_closing_shift import _aggre
 
 
 class TestPOSSupplierPaymentHelpers(unittest.TestCase):
+	@patch("pos_next.api.expenses._", side_effect=lambda message: message)
+	@patch("pos_next.api.supplier_payments.frappe.get_doc")
+	@patch("pos_next.api.expenses.frappe.throw", side_effect=RuntimeError("administrators only"))
+	@patch("pos_next.api.expenses.frappe.get_roles", return_value=[])
+	@patch("pos_next.api.expenses.frappe.session")
+	def test_cashier_cannot_cancel_supplier_payment(
+		self, mock_session, _roles, _throw, mock_get_doc, _translate
+	):
+		mock_session.user = "cashier@example.com"
+		with self.assertRaisesRegex(RuntimeError, "administrators only"):
+			supplier_payments.cancel_supplier_payment("ACC-PAY-001", "POSNEXT", "POS-OPEN-1")
+		mock_get_doc.assert_not_called()
+
+	def test_edit_supplier_payment_cancels_original_and_posts_audited_replacement(self):
+		previous_db = getattr(frappe.local, "db", None)
+		frappe.local.db = SimpleNamespace(get_value=Mock())
+
+		def restore_db():
+			if previous_db is None:
+				try:
+					del frappe.local.db
+				except AttributeError:
+					pass
+			else:
+				frappe.local.db = previous_db
+
+		self.addCleanup(restore_db)
+		original = SimpleNamespace(
+			docstatus=1,
+			posa_is_pos_supplier_payment=1,
+			posa_pos_opening_shift="POS-OPEN-1",
+			posa_pos_profile="POSNEXT",
+			company="Company",
+			payment_type="Pay",
+			party_type="Supplier",
+			posa_supplier_invoice="ACC-PINV-001",
+		)
+		original.get = lambda field, default=None: getattr(original, field, default)
+		shift = SimpleNamespace(company="Company")
+		with (
+			patch("pos_next.api.supplier_payments._require_payment_admin"),
+			patch(
+				"pos_next.api.supplier_payments._validate_pos_supplier_payment_context",
+				return_value=shift,
+			),
+			patch("pos_next.api.supplier_payments._require_supplier_payment_fields"),
+			patch("pos_next.api.supplier_payments.frappe.get_doc", return_value=original),
+			patch("pos_next.api.supplier_payments.cancel_supplier_payment") as cancel,
+			patch(
+				"pos_next.api.supplier_payments.create_supplier_payment",
+				return_value={"payment_entry": "ACC-PAY-002"},
+			) as create,
+			patch("pos_next.api.supplier_payments.frappe.generate_hash", return_value="hash"),
+			patch("pos_next.api.supplier_payments._", side_effect=lambda message: message),
+		):
+			result = supplier_payments.edit_supplier_payment(
+				payment_entry="ACC-PAY-001",
+				pos_profile="POSNEXT",
+				pos_opening_shift="POS-OPEN-1",
+				amount=125,
+				mode_of_payment="Cash",
+				remarks="Corrected amount",
+			)
+
+		cancel.assert_called_once_with("ACC-PAY-001", "POSNEXT", "POS-OPEN-1")
+		create.assert_called_once_with(
+			pos_profile="POSNEXT",
+			pos_opening_shift="POS-OPEN-1",
+			purchase_invoice="ACC-PINV-001",
+			amount=125,
+			mode_of_payment="Cash",
+			request_id="edit-ACC-PAY-001-hash",
+			remarks="[POS Next correction replacing ACC-PAY-001] Corrected amount",
+			admin_operation=1,
+		)
+		self.assertEqual(result["cancelled_payment_entry"], "ACC-PAY-001")
+
 	def test_api_module_imports_without_loading_or_emitting_an_invoice(self):
 		module = importlib.reload(supplier_payments)
 		self.assertTrue(callable(module.create_supplier_payment))

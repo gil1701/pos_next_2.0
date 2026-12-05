@@ -27,11 +27,21 @@ from pos_next.authorization.gate import enforce_context
 EXPENSE_ACCOUNT_PAGE_LENGTH = 50
 
 
+def _is_payment_admin(user=None):
+	user = user or frappe.session.user
+	return user == "Administrator" or "System Manager" in frappe.get_roles(user)
+
+
+def _require_payment_admin():
+	if not _is_payment_admin():
+		frappe.throw(_("Only System Managers can edit or cancel POS payments"), frappe.PermissionError)
+
+
 @frappe.whitelist()
 def get_expense_dialog_data(pos_profile, pos_opening_shift):
 	"""Return expense accounts and payment methods for the expense dialog."""
 	validate_pos_expense_enabled(pos_profile)
-	shift = validate_open_shift(pos_opening_shift, pos_profile)
+	shift = validate_open_shift(pos_opening_shift, pos_profile, allow_admin=True)
 
 	company = shift.company
 	company_currency = frappe.get_cached_value("Company", company, "default_currency")
@@ -56,6 +66,7 @@ def get_expense_dialog_data(pos_profile, pos_opening_shift):
 		"remaining_expense_amount": remaining_expense_amount,
 		"allow_cancel": cancel_perms["allow_cancel"],
 		"can_cancel": cancel_perms["can_cancel"],
+		"can_manage_payments": cancel_perms["can_cancel"],
 		"max_file_size": get_max_file_size(),
 	}
 
@@ -81,6 +92,8 @@ def create_pos_expense(
 	employee=None,
 	remarks=None,
 	offline_id=None,
+	expense_category_id=None,
+	admin_operation=0,
 ):
 	"""Create and submit a Journal Entry for a POS expense.
 
@@ -92,6 +105,9 @@ def create_pos_expense(
 	so reconnect retries do not create a second Journal Entry.
 	"""
 	amount = flt(amount)
+	admin_operation = cint(admin_operation)
+	if admin_operation:
+		_require_payment_admin()
 	remarks = (remarks or "").strip()
 	expense_account = _coerce_account_name(expense_account)
 	offline_id = cstr(offline_id).strip() or None
@@ -112,8 +128,11 @@ def create_pos_expense(
 
 	try:
 		validate_pos_expense_enabled(pos_profile)
-		shift = validate_open_shift(pos_opening_shift, pos_profile)
+		shift = validate_open_shift(pos_opening_shift, pos_profile, allow_admin=bool(admin_operation))
 		validate_expense_amount(amount, pos_profile, pos_opening_shift)
+		expense_account, expense_category = resolve_expense_category(
+			expense_category_id, expense_account, pos_profile, shift.company
+		)
 		validate_expense_account(expense_account, shift.company, pos_profile=pos_profile)
 		payment_account = validate_mode_of_payment(mode_of_payment, pos_profile, shift.company)
 		if employee:
@@ -133,6 +152,7 @@ def create_pos_expense(
 			employee=employee,
 			remarks=remarks,
 			period_start_date=shift.period_start_date,
+			expense_category=expense_category,
 		)
 
 		if offline_id:
@@ -142,6 +162,8 @@ def create_pos_expense(
 			"name": journal_entry_name,
 			"journal_entry": journal_entry_name,
 			"amount": amount,
+			"expense_category": expense_category,
+			"expense_account": expense_account,
 			"message": _("POS Expense recorded in Journal Entry {0}").format(journal_entry_name),
 		}
 		if offline_id:
@@ -207,6 +229,8 @@ def _already_synced_expense_payload(je, offline_id, cancelled=False):
 			"name": je.name,
 			"journal_entry": je.name,
 			"amount": flt(je.posa_expense_amount),
+			"expense_account": je.posa_expense_account,
+			"expense_category": je.get("posa_expense_category") or je.posa_expense_account,
 			"message": _("POS Expense already recorded in Journal Entry {0}").format(je.name),
 			"duplicate_prevented": True,
 			"offline_id": offline_id,
@@ -370,8 +394,9 @@ def cancel_pos_expense(journal_entry, pos_opening_shift, pos_profile, authorizat
 	if not journal_entry:
 		frappe.throw(_("Journal Entry is required"))
 
+	_require_payment_admin()
 	validate_pos_expense_enabled(pos_profile)
-	shift = validate_open_shift(pos_opening_shift, pos_profile)
+	shift = validate_open_shift(pos_opening_shift, pos_profile, allow_admin=True)
 
 	je = _get_submitted_pos_expense_for_shift(journal_entry, pos_opening_shift, pos_profile)
 	validate_pos_expense_cancel_permission(pos_profile, je.owner, journal_entry)
@@ -408,6 +433,58 @@ def cancel_pos_expense(journal_entry, pos_opening_shift, pos_profile, authorizat
 		"journal_entry": jv_doc.name,
 		"message": _("POS Expense {0} cancelled").format(jv_doc.name),
 	}
+
+
+@frappe.whitelist()
+def edit_pos_expense(
+	journal_entry,
+	pos_opening_shift,
+	pos_profile,
+	expense_account,
+	amount,
+	mode_of_payment,
+	remarks,
+	expense_category_id=None,
+	employee=None,
+	authorization_token=None,
+):
+	"""Replace a submitted POS expense with an audited corrective Journal Entry."""
+	_require_payment_admin()
+	validate_pos_expense_enabled(pos_profile)
+	validate_open_shift(pos_opening_shift, pos_profile, allow_admin=True)
+	je = _get_submitted_pos_expense_for_shift(journal_entry, pos_opening_shift, pos_profile)
+	validate_pos_expense_cancel_permission(pos_profile, je.owner, journal_entry)
+	if not (remarks or "").strip():
+		frappe.throw(_("Remarks are required"))
+
+	original = frappe.get_doc("Journal Entry", journal_entry)
+	original_amount = flt(original.posa_expense_amount)
+	updated_remarks = "{0}\n[POS Next correction replacing {1}]".format(
+		(remarks or "").strip(), journal_entry
+	)
+	cancel_pos_expense(
+		journal_entry=journal_entry,
+		pos_opening_shift=pos_opening_shift,
+		pos_profile=pos_profile,
+		authorization_token=authorization_token,
+	)
+	result = create_pos_expense(
+		pos_opening_shift=pos_opening_shift,
+		pos_profile=pos_profile,
+		expense_account=expense_account,
+		expense_category_id=expense_category_id,
+		amount=amount,
+		mode_of_payment=mode_of_payment,
+		employee=employee,
+		remarks=updated_remarks,
+		admin_operation=1,
+	)
+	result["cancelled_journal_entry"] = journal_entry
+	result["previous_amount"] = original_amount
+	result["message"] = _("Expense {0} was cancelled and replaced by {1}").format(
+		journal_entry, result["journal_entry"]
+	)
+	return result
 
 
 @frappe.whitelist()
@@ -583,7 +660,7 @@ def validate_pos_expense_enabled(pos_profile):
 		)
 
 
-def validate_open_shift(pos_opening_shift, pos_profile):
+def validate_open_shift(pos_opening_shift, pos_profile, allow_admin=False):
 	if not pos_opening_shift:
 		frappe.throw(_("POS Opening Shift is required"))
 
@@ -610,7 +687,7 @@ def validate_open_shift(pos_opening_shift, pos_profile):
 	if shift.pos_profile != pos_profile:
 		frappe.throw(_("POS Opening Shift does not belong to the selected POS Profile"))
 
-	if shift.user != frappe.session.user:
+	if shift.user != frappe.session.user and not (allow_admin and _is_payment_admin()):
 		frappe.throw(_("You can only manage operations for your own open shift"))
 
 	return shift
@@ -742,46 +819,20 @@ def validate_expense_account(expense_account, company, pos_profile=None):
 
 
 def validate_pos_expense_cancel_permission(pos_profile, je_owner, journal_entry):
-	"""Enforce Allow Cancel + optional Cancel Roles, else owner / JE Cancel perm.
-
-	Cancel is only available on the caller's own open shift (see validate_open_shift).
-	Cancel Roles therefore filter which roles on that shift may cancel — they do not
-	grant cross-shift supervisor cancel from POS.
-	"""
+	"""Allow only administrators to reverse a POS expense when the profile permits it."""
 	perms = get_pos_expense_cancel_permissions(pos_profile)
 	if not perms["allow_cancel"]:
 		frappe.throw(_("Cancelling POS expenses is not allowed for this POS Profile"))
-
-	cancel_roles = get_pos_expense_cancel_roles(pos_profile)
-	if cancel_roles:
-		if not set(frappe.get_roles()).intersection(cancel_roles):
-			frappe.throw(_("You are not allowed to cancel POS expenses"))
-		return
-
-	if je_owner != frappe.session.user and not frappe.has_permission(
-		"Journal Entry", "cancel", doc=journal_entry
-	):
-		frappe.throw(_("You can only cancel POS expenses you created"))
+	_require_payment_admin()
 
 
 def get_pos_expense_cancel_permissions(pos_profile):
-	"""Return whether cancel is enabled on the profile and allowed for the current user.
-
-	When Allow Cancel is on and Cancel Roles are empty, ``can_cancel`` is True for the
-	dialog: every shift owner sees Cancel, and cancel-time still enforces JE owner
-	(or Journal Entry Cancel permission). Configure Cancel Roles to restrict further.
-	"""
+	"""Return profile cancellation setting and administrator-only UI capability."""
 	allow_cancel = cint(frappe.db.get_value("POS Profile", pos_profile, "posa_allow_cancel_pos_expense"))
-	if not allow_cancel:
-		return {"allow_cancel": 0, "can_cancel": 0}
-
-	cancel_roles = get_pos_expense_cancel_roles(pos_profile)
-	if cancel_roles:
-		can_cancel = 1 if set(frappe.get_roles()).intersection(cancel_roles) else 0
-	else:
-		can_cancel = 1
-
-	return {"allow_cancel": 1, "can_cancel": can_cancel}
+	return {
+		"allow_cancel": allow_cancel,
+		"can_cancel": int(bool(allow_cancel and _is_payment_admin())),
+	}
 
 
 def get_pos_expense_cancel_roles(pos_profile):
@@ -805,6 +856,41 @@ def get_allowed_expense_account_names(pos_profile):
 	)
 	accounts = [name for name in accounts if name]
 	return accounts or None
+
+
+def resolve_expense_category(expense_category_id, expense_account, pos_profile, company):
+	"""Resolve a configured POS expense type to its mapped expense ledger."""
+	expense_account = _coerce_account_name(expense_account)
+	if expense_category_id:
+		category = frappe.db.get_value(
+			"POS Profile Expense Account",
+			{
+				"name": expense_category_id,
+				"parent": pos_profile,
+				"parenttype": "POS Profile",
+				"parentfield": "posa_allowed_expense_accounts",
+			},
+			["account", "expense_name"],
+			as_dict=True,
+		)
+		if not category or not category.account:
+			frappe.throw(_("The selected cash expense type is not configured for this POS Profile"))
+		if expense_account and expense_account != category.account:
+			frappe.throw(_("The selected cash expense type does not match its linked account"))
+		expense_account = category.account
+		expense_category = (category.expense_name or "").strip()
+	else:
+		expense_category = ""
+
+	if not expense_account:
+		frappe.throw(_("Expense Account is required"))
+
+	if not expense_category:
+		expense_category = (
+			frappe.db.get_value("Account", expense_account, "account_name") or expense_account
+		)
+
+	return expense_account, expense_category
 
 
 def validate_mode_of_payment(mode_of_payment, pos_profile, company):
@@ -913,15 +999,16 @@ def validate_employee(employee, company):
 
 
 def get_expense_accounts(company, txt=None, limit=None, pos_profile=None):
-	"""Return expense ledger accounts for the company.
+	"""Return configured POS expense types with their linked accounts.
 
 	Intentional permission bypass: POS cashiers may lack Account read permission.
 	Results are capped (default EXPENSE_ACCOUNT_PAGE_LENGTH) and optionally
 	filtered by a search term — callers should use search_expense_accounts for
 	dialog search rather than shipping the whole chart.
 
-	When ``pos_profile`` has Allowed Expense Accounts rows, results are restricted
-	to that whitelist (empty table keeps all expense ledgers).
+	When ``pos_profile`` has configured rows, each returned option includes its
+	profile child-row id and display name. An empty table keeps the legacy behavior
+	of allowing all eligible expense ledger accounts.
 	"""
 	limit = EXPENSE_ACCOUNT_PAGE_LENGTH if limit is None else cint(limit)
 	allowed = get_allowed_expense_account_names(pos_profile) if pos_profile else None
@@ -933,31 +1020,49 @@ def get_expense_accounts(company, txt=None, limit=None, pos_profile=None):
 			"company": company,
 			"txt": f"%{txt}%",
 		}
+		category_join = ""
+		category_select = "NULL AS expense_category_id, NULL AS expense_name"
+		category_search = ""
+		category_order = "account.account_name, account.name"
+		if pos_profile:
+			params["pos_profile"] = pos_profile
+			category_join = """
+			LEFT JOIN `tabPOS Profile Expense Account` expense_category
+				ON expense_category.account = account.name
+				AND expense_category.parent = %(pos_profile)s
+				AND expense_category.parenttype = 'POS Profile'
+				AND expense_category.parentfield = 'posa_allowed_expense_accounts'
+			"""
+			category_select = "expense_category.name AS expense_category_id, expense_category.expense_name"
+			category_search = "OR COALESCE(expense_category.expense_name, '') LIKE %(txt)s"
+			category_order = "COALESCE(NULLIF(expense_category.expense_name, ''), account.account_name, account.name), account.name"
 		allowed_clause = ""
 		if allowed is not None:
-			allowed_clause = "AND name IN %(allowed)s"
+			allowed_clause = "AND account.name IN %(allowed)s"
 			params["allowed"] = tuple(allowed)
 
 		txt_clause = ""
 		if txt:
-			txt_clause = "AND (name LIKE %(txt)s OR account_name LIKE %(txt)s)"
+			txt_clause = f"AND (account.name LIKE %(txt)s OR account.account_name LIKE %(txt)s {category_search})"
 
-		return frappe.db.sql(
+		rows = frappe.db.sql(
 			f"""
-			SELECT name, account_name
-			FROM `tabAccount`
-			WHERE company = %(company)s
-			  AND is_group = 0
-			  AND disabled = 0
-			  AND (account_type = 'Expense' OR root_type = 'Expense')
+			SELECT account.name, account.account_name, {category_select}
+			FROM `tabAccount` account
+			{category_join}
+			WHERE account.company = %(company)s
+			  AND account.is_group = 0
+			  AND account.disabled = 0
+			  AND (account.account_type = 'Expense' OR account.root_type = 'Expense')
 			  {allowed_clause}
 			  {txt_clause}
-			ORDER BY name
+			ORDER BY {category_order}
 			LIMIT {cint(limit)}
 			""",
 			params,
 			as_dict=True,
 		)
+		return _format_expense_account_options(rows)
 
 	filters = {
 		"company": company,
@@ -969,7 +1074,7 @@ def get_expense_accounts(company, txt=None, limit=None, pos_profile=None):
 		["root_type", "=", "Expense"],
 	]
 
-	return frappe.get_all(
+	rows = frappe.get_all(
 		"Account",
 		filters=filters,
 		or_filters=or_filters,
@@ -979,6 +1084,19 @@ def get_expense_accounts(company, txt=None, limit=None, pos_profile=None):
 		# Cashiers often cannot read Account; gated by open-shift ownership upstream.
 		ignore_permissions=True,
 	)
+	return _format_expense_account_options(rows)
+
+
+def _format_expense_account_options(accounts):
+	return [
+		frappe._dict(
+			name=account.name,
+			account_name=account.get("account_name") or account.name,
+			expense_category_id=account.get("expense_category_id") or "",
+			expense_name=(account.get("expense_name") or account.get("account_name") or account.name),
+		)
+		for account in accounts
+	]
 
 
 def _shift_posting_date(period_start_date):
@@ -1052,6 +1170,7 @@ def _create_expense_journal_entry(
 	employee,
 	remarks,
 	period_start_date=None,
+	expense_category=None,
 ):
 	user_remark = remarks
 	expense_account = _ensure_account_name(expense_account, _("Expense Account"))
@@ -1081,6 +1200,7 @@ def _create_expense_journal_entry(
 			"posa_pos_opening_shift": pos_opening_shift,
 			"posa_pos_profile": pos_profile,
 			"posa_expense_account": expense_account,
+			"posa_expense_category": expense_category,
 			"posa_expense_amount": base_amount,
 			"posa_expense_mode_of_payment": mode_of_payment,
 			"posa_expense_employee": employee,
@@ -1111,11 +1231,15 @@ def get_pos_expenses(pos_opening_shift):
 	if not pos_opening_shift:
 		return []
 
+	expense_category_field = (
+		"je.posa_expense_category" if frappe.db.has_column("Journal Entry", "posa_expense_category") else "''"
+	)
 	expenses = frappe.db.sql(
 		"""
 		SELECT
 			je.name,
 			je.posa_expense_account,
+			{expense_category_field} AS posa_expense_category,
 			COALESCE(SUM(jea.credit), 0) AS amount,
 			je.posa_expense_employee,
 			je.posa_expense_mode_of_payment,
@@ -1129,7 +1253,7 @@ def get_pos_expenses(pos_opening_shift):
 		  AND jea.credit > 0
 		GROUP BY je.name
 		ORDER BY je.creation ASC
-		""",
+		""".format(expense_category_field=expense_category_field),
 		{"shift": pos_opening_shift},
 		as_dict=True,
 	)
@@ -1151,6 +1275,7 @@ def get_pos_expenses(pos_opening_shift):
 			name=expense.name,
 			journal_entry=expense.name,
 			expense_account=expense.posa_expense_account,
+			expense_category=expense.posa_expense_category or "",
 			amount=flt(expense.amount),
 			employee=expense.posa_expense_employee or "",
 			cashier=cashier_by_owner.get(expense.owner) or expense.owner or "",

@@ -50,6 +50,12 @@ def get_columns():
 			"width": 140,
 		},
 		{
+			"fieldname": "expense_category",
+			"label": _("Expense Type"),
+			"fieldtype": "Data",
+			"width": 160,
+		},
+		{
 			"fieldname": "expense_account",
 			"label": _("Expense Account"),
 			"fieldtype": "Link",
@@ -116,6 +122,9 @@ def get_data(filters):
 		conditions.append("je.owner = %(cashier)s")
 		values["cashier"] = filters["cashier"]
 
+	expense_category_field = (
+		"je.posa_expense_category" if frappe.db.has_column("Journal Entry", "posa_expense_category") else "''"
+	)
 	rows = frappe.db.sql(
 		f"""
 		SELECT
@@ -124,6 +133,7 @@ def get_data(filters):
 			je.company,
 			je.posa_pos_opening_shift AS pos_opening_shift,
 			je.posa_pos_profile AS pos_profile,
+			{expense_category_field} AS expense_category,
 			je.posa_expense_account AS expense_account,
 			COALESCE(SUM(jea.credit), 0) AS amount,
 			je.posa_expense_mode_of_payment AS mode_of_payment,

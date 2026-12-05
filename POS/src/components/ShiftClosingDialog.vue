@@ -315,19 +315,19 @@
 								>
 									<div class="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3 mb-2">
 										<div class="flex min-w-0 flex-wrap items-center gap-2">
-											<span
+											<button
+												v-if="getInvoiceName(invoice)"
+												type="button"
 												:class="[
-													'text-xs font-medium break-all',
-													invoice.is_return
-														? 'text-red-700'
-														: 'text-gray-900',
+													'text-start text-xs font-medium break-all underline-offset-2 hover:underline focus:underline',
+													invoice.is_return ? 'text-red-700' : 'text-blue-700',
 												]"
+												@click="viewInvoice(invoice)"
 											>
-												{{
-													invoice.pos_invoice ||
-													invoice.sales_invoice ||
-													__("N/A")
-												}}
+												{{ getInvoiceName(invoice) }}
+											</button>
+											<span v-else class="text-xs font-medium break-all text-gray-500">
+												{{ __("N/A") }}
 											</span>
 											<span
 												v-if="invoice.is_return"
@@ -439,20 +439,20 @@
 													: 'hover:bg-gray-50'
 											"
 										>
-											<td class="text-start px-3 py-4">
-												<span
+										<td class="text-start px-3 py-4">
+												<button
+													v-if="getInvoiceName(invoice)"
+													type="button"
 													:class="[
-														'block truncate text-sm font-medium',
-														invoice.is_return
-															? 'text-red-700'
-															: 'text-gray-900',
+														'block max-w-full truncate text-start text-sm font-medium underline-offset-2 hover:underline focus:underline',
+														invoice.is_return ? 'text-red-700' : 'text-blue-700',
 													]"
+													@click="viewInvoice(invoice)"
 												>
-													{{
-														invoice.pos_invoice ||
-														invoice.sales_invoice ||
-														__("N/A")
-													}}
+													{{ getInvoiceName(invoice) }}
+												</button>
+												<span v-else class="block truncate text-sm font-medium text-gray-500">
+													{{ __("N/A") }}
 												</span>
 											</td>
 											<td class="text-start px-3 py-4">
@@ -592,7 +592,16 @@
 										:key="expense.journal_entry || idx"
 									>
 										<td class="px-4 py-3 text-sm text-gray-900 text-start">
-											{{ expense.journal_entry || __("N/A") }}
+											<a
+												v-if="expense.journal_entry"
+												:href="getJournalEntryUrl(expense.journal_entry)"
+												target="_blank"
+												rel="noopener noreferrer"
+												class="text-blue-700 underline-offset-2 hover:underline focus:underline"
+											>
+												{{ expense.journal_entry }}
+											</a>
+											<span v-else class="text-gray-500">{{ __("N/A") }}</span>
 										</td>
 										<td class="px-4 py-3 text-sm text-gray-900 text-start">
 											<div>{{ expense.expense_category || expense.expense_account }}</div>
@@ -664,8 +673,17 @@
 										<td class="px-4 py-3 text-sm text-gray-900 text-start">
 											{{ payment.payment_entry }}
 										</td>
-										<td class="px-4 py-3 text-sm text-gray-900 text-start">
-											{{ payment.purchase_invoice }}
+										<td class="px-4 py-3 text-sm text-start">
+											<a
+												v-if="payment.purchase_invoice"
+												:href="getPurchaseInvoiceUrl(payment.purchase_invoice)"
+												target="_blank"
+												rel="noopener noreferrer"
+												class="text-blue-700 underline-offset-2 hover:underline focus:underline"
+											>
+												{{ payment.purchase_invoice }}
+											</a>
+											<span v-else class="text-gray-500">—</span>
 										</td>
 										<td class="px-4 py-3 text-sm text-gray-900 text-start">
 											{{ payment.supplier }}
@@ -1320,7 +1338,7 @@ const props = defineProps({
 	},
 });
 
-const emit = defineEmits(["update:modelValue", "shift-closed"]);
+const emit = defineEmits(["update:modelValue", "shift-closed", "view-invoice"]);
 
 const open = computed({
 	get: () => props.modelValue,
@@ -1336,6 +1354,23 @@ const { hideExpectedAmount } = storeToRefs(posSettingsStore);
 function formatInvoiceDate(value) {
 	const match = typeof value === "string" && value.match(/^(\d{4})-(\d{2})-(\d{2})$/);
 	return match ? `${match[3]}/${match[2]}/${match[1]}` : formatDate(value);
+}
+
+function getInvoiceName(invoice) {
+	return invoice?.pos_invoice || invoice?.sales_invoice || null;
+}
+
+function viewInvoice(invoice) {
+	const name = getInvoiceName(invoice);
+	if (name) emit("view-invoice", { name });
+}
+
+function getPurchaseInvoiceUrl(invoiceName) {
+	return `/app/purchase-invoice/${encodeURIComponent(invoiceName)}`;
+}
+
+function getJournalEntryUrl(journalEntryName) {
+	return `/app/journal-entry/${encodeURIComponent(journalEntryName)}`;
 }
 
 const shiftStore = usePOSShiftStore();

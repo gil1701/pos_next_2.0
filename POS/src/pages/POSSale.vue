@@ -586,6 +586,7 @@
 				v-model="uiStore.showCloseShiftDialog"
 				:opening-shift="shiftStore.currentShift?.name"
 				@shift-closed="handleShiftClosed"
+				@view-invoice="handleViewInvoice"
 			/>
 
 			<!-- Draft Invoices Dialog -->
